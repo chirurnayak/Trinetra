@@ -1,10 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import axios from 'axios';
 import {
   AlertTriangle,
   Camera,
   CameraOff,
   FileText,
   Loader2,
+  Pause,
+  Play,
   ScanEye,
   Upload,
   Volume2,
@@ -23,7 +26,11 @@ import type {
   SurroundingsAnalysisResponse,
   VisionCapabilitiesResponse,
 } from '../../types/vision';
-import { CameraController, type CameraPermissionState } from './cameraCapture';
+import type { VisionLiveSignal } from '../voice/dashboardConversation';
+import {
+  getSharedCameraController,
+  type CameraPermissionState,
+} from './cameraCapture';
 
 export type SmartVisionMode =
   | 'object_detection'
@@ -35,19 +42,29 @@ interface SmartVisionPanelProps {
   mode: SmartVisionMode;
   onSpeakResult: (text: string) => Promise<void>;
   externalCaptureTrigger: number;
+  liveSignal?: VisionLiveSignal | null;
 }
 
 export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
   mode,
   onSpeakResult,
   externalCaptureTrigger,
+  liveSignal = null,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const cameraRef = useRef<CameraController>(new CameraController());
+  const cameraRef = useRef(getSharedCameraController());
   const lastTriggerRef = useRef<number>(externalCaptureTrigger);
+  const lastSignalSeqRef = useRef<number>(liveSignal?.seq ?? 0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef(false);
+  const liveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSpokenSignatureRef = useRef<string>('');
 
-  const [cameraState, setCameraState] = useState<CameraPermissionState>('idle');
+  const [cameraState, setCameraState] = useState<CameraPermissionState>(() =>
+    cameraRef.current.isActive ? 'active' : 'idle',
+  );
+  const [liveScanning, setLiveScanning] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [capabilities, setCapabilities] = useState<VisionCapabilitiesResponse | null>(null);
@@ -57,84 +74,241 @@ export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
   const [surroundingsResult, setSurroundingsResult] = useState<SurroundingsAnalysisResponse | null>(null);
   const [ocrResult, setOcrResult] = useState<OcrResponse | null>(null);
 
+  const cancelInFlight = useCallback(() => {
+    if (liveTimerRef.current) {
+      clearTimeout(liveTimerRef.current);
+      liveTimerRef.current = null;
+    }
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    inFlightRef.current = false;
+  }, []);
+
   useEffect(() => {
     fetchVisionCapabilities()
       .then(setCapabilities)
       .catch(() => setCapabilities(null));
 
-    return () => {
-      cameraRef.current.stop(videoRef.current);
-    };
-  }, []);
+    if (cameraRef.current.isActive) {
+      setCameraState('active');
+      void cameraRef.current.attachToVideo(videoRef.current);
+    }
 
-  // Clear stale results from other modes when switching mode
+    return () => {
+      cancelInFlight();
+    };
+  }, [cancelInFlight]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden && liveScanning) {
+        setLiveScanning(false);
+        cancelInFlight();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [liveScanning, cancelInFlight]);
+
   useEffect(() => {
     setCameraError(null);
-  }, [mode]);
+    lastSpokenSignatureRef.current = '';
+    cancelInFlight();
+    if (cameraRef.current.isActive) {
+      setCameraState('active');
+      void cameraRef.current.attachToVideo(videoRef.current);
+    }
+  }, [mode, cancelInFlight]);
+
+  const ensureCameraStarted = useCallback(
+    async (announceReady = false): Promise<boolean> => {
+      if (cameraRef.current.isActive) {
+        setCameraState('active');
+        await cameraRef.current.attachToVideo(videoRef.current);
+        return true;
+      }
+      setCameraState('starting');
+      setCameraError(null);
+      try {
+        await cameraRef.current.start(videoRef.current);
+        setCameraState('active');
+        if (announceReady) {
+          await onSpeakResult('Camera is active. Live scanning or manual capture is ready.');
+        }
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to access camera.';
+        setCameraState(msg.toLowerCase().includes('permission') ? 'denied' : 'error');
+        setCameraError(msg);
+        setLiveScanning(false);
+        await onSpeakResult(msg);
+        return false;
+      }
+    },
+    [onSpeakResult],
+  );
 
   const handleStartCamera = async () => {
-    setCameraState('starting');
-    setCameraError(null);
-    try {
-      await cameraRef.current.start(videoRef.current);
-      setCameraState('active');
-      await onSpeakResult(
-        'Camera is active. Say Scan, or press Capture and Analyze to inspect what is in front of you.',
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to access camera.';
-      setCameraState(msg.toLowerCase().includes('denied') ? 'denied' : 'error');
-      setCameraError(msg);
-      await onSpeakResult(msg);
-    }
+    await ensureCameraStarted(true);
   };
 
-  const handleStopCamera = () => {
+  const handleStopCamera = useCallback(() => {
+    setLiveScanning(false);
+    cancelInFlight();
     cameraRef.current.stop(videoRef.current);
     setCameraState('idle');
-  };
+  }, [cancelInFlight]);
 
-  const analyzeBlob = async (blob: Blob) => {
-    setIsAnalyzing(true);
-    setCameraError(null);
-    try {
-      if (mode === 'object_detection') {
-        const res = await detectObjectsInImage(blob);
-        setObjectResult(res);
-        setObstacleResult(null);
-        setSurroundingsResult(null);
-        setOcrResult(null);
-        await onSpeakResult(res.spoken_summary);
-      } else if (mode === 'obstacle_detection') {
-        const res = await detectObstaclesInImage(blob);
-        setObstacleResult(res);
-        setObjectResult(null);
-        setSurroundingsResult(null);
-        setOcrResult(null);
-        await onSpeakResult(res.spoken_warning);
-      } else if (mode === 'surroundings') {
-        const res = await analyzeSurroundingsInImage(blob);
-        setSurroundingsResult(res);
-        setObjectResult(null);
-        setObstacleResult(null);
-        setOcrResult(null);
-        await onSpeakResult(res.spoken_description);
-      } else {
-        const res = await extractTextFromImage(blob);
-        setOcrResult(res);
-        setObjectResult(null);
-        setObstacleResult(null);
-        setSurroundingsResult(null);
-        await onSpeakResult(res.spoken_text);
+  const analyzeBlob = useCallback(
+    async (
+      blob: Blob,
+      options: { isLive?: boolean; ocrFeatureType?: 'TEXT_DETECTION' | 'DOCUMENT_TEXT_DETECTION' } = {},
+    ) => {
+      const { isLive = false, ocrFeatureType = 'DOCUMENT_TEXT_DETECTION' } = options;
+      if (inFlightRef.current) return;
+
+      inFlightRef.current = true;
+      setIsAnalyzing(true);
+      setCameraError(null);
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      try {
+        let speechText = '';
+        let signature = '';
+
+        if (mode === 'object_detection') {
+          const res = await detectObjectsInImage(blob, controller.signal);
+          setObjectResult(res);
+          setObstacleResult(null);
+          setSurroundingsResult(null);
+          setOcrResult(null);
+          speechText = res.spoken_summary;
+          signature = res.detections.map((d) => `${d.label}:${d.direction}`).join('|') || 'none';
+        } else if (mode === 'obstacle_detection') {
+          const res = await detectObstaclesInImage(blob, controller.signal);
+          setObstacleResult(res);
+          setObjectResult(null);
+          setSurroundingsResult(null);
+          setOcrResult(null);
+          speechText = res.spoken_warning;
+          signature = res.path_clear
+            ? 'clear'
+            : res.warnings.map((w) => `${w.label}:${w.direction}`).join('|');
+        } else if (mode === 'surroundings') {
+          const res = await analyzeSurroundingsInImage(blob, controller.signal);
+          setSurroundingsResult(res);
+          setObjectResult(null);
+          setObstacleResult(null);
+          setOcrResult(null);
+          speechText = res.spoken_description;
+          signature = res.detections.map((d) => `${d.label}:${d.direction}`).join('|') || 'empty';
+        } else {
+          const res = await extractTextFromImage(blob, {
+            featureType: ocrFeatureType,
+            signal: controller.signal,
+          });
+          setOcrResult(res);
+          setObjectResult(null);
+          setObstacleResult(null);
+          setSurroundingsResult(null);
+          speechText = res.spoken_text;
+          signature = res.has_text ? res.extracted_text.trim().toLowerCase() : 'no_text';
+        }
+
+        const shouldSpeak =
+          !isLive ||
+          (signature !== 'none' &&
+            signature !== 'empty' &&
+            signature !== 'no_text' &&
+            signature !== lastSpokenSignatureRef.current);
+
+        if (shouldSpeak && speechText) {
+          lastSpokenSignatureRef.current = signature;
+          await onSpeakResult(speechText);
+        }
+      } catch (err) {
+        if (controller.signal.aborted || axios.isCancel(err)) {
+          return;
+        }
+        const msg = err instanceof Error ? err.message : 'Smart Vision analysis failed.';
+        setCameraError(msg);
+        if (isLive && (msg.toLowerCase().includes('not configured') || msg.toLowerCase().includes('quota'))) {
+          setLiveScanning(false);
+        }
+        await onSpeakResult(msg);
+      } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+        inFlightRef.current = false;
+        setIsAnalyzing(false);
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Smart Vision analysis failed.';
-      setCameraError(msg);
-      await onSpeakResult(msg);
-    } finally {
-      setIsAnalyzing(false);
+    },
+    [mode, onSpeakResult],
+  );
+
+  useEffect(() => {
+    if (!liveScanning || cameraState !== 'active') return;
+    let active = true;
+
+    const runCycle = async () => {
+      if (!active || !liveScanning || !cameraRef.current.isActive) return;
+      try {
+        const frameBlob = await cameraRef.current.captureFrameBlob(videoRef.current, {
+          maxDimension: mode === 'read_text' ? 800 : 640,
+          quality: 0.72,
+        });
+        if (!active) return;
+        await analyzeBlob(frameBlob, {
+          isLive: true,
+          ocrFeatureType: mode === 'read_text' ? 'TEXT_DETECTION' : 'DOCUMENT_TEXT_DETECTION',
+        });
+      } catch {
+        // Skip frame if video stream is still warming up
+      }
+      if (active && liveScanning) {
+        const intervalMs = mode === 'read_text' ? 3000 : 2200;
+        liveTimerRef.current = setTimeout(() => {
+          void runCycle();
+        }, intervalMs);
+      }
+    };
+
+    liveTimerRef.current = setTimeout(() => {
+      void runCycle();
+    }, 350);
+
+    return () => {
+      active = false;
+      if (liveTimerRef.current) {
+        clearTimeout(liveTimerRef.current);
+        liveTimerRef.current = null;
+      }
+    };
+  }, [liveScanning, cameraState, mode, analyzeBlob]);
+
+  useEffect(() => {
+    if (!liveSignal || liveSignal.seq === lastSignalSeqRef.current) return;
+    lastSignalSeqRef.current = liveSignal.seq;
+
+    if (liveSignal.action === 'start_live' || liveSignal.action === 'resume') {
+      void (async () => {
+        const ok = await ensureCameraStarted(false);
+        if (ok) {
+          setLiveScanning(true);
+        }
+      })();
+    } else if (liveSignal.action === 'pause') {
+      setLiveScanning(false);
+      cancelInFlight();
+    } else if (liveSignal.action === 'stop') {
+      handleStopCamera();
     }
-  };
+  }, [liveSignal, ensureCameraStarted, cancelInFlight, handleStopCamera]);
 
   const handleCaptureAndAnalyze = async () => {
     if (!cameraRef.current.isActive) {
@@ -145,8 +319,14 @@ export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
     }
 
     try {
-      const frameBlob = await cameraRef.current.captureFrameBlob(videoRef.current);
-      await analyzeBlob(frameBlob);
+      const frameBlob = await cameraRef.current.captureFrameBlob(videoRef.current, {
+        maxDimension: 1024,
+        quality: 0.84,
+      });
+      await analyzeBlob(frameBlob, {
+        isLive: false,
+        ocrFeatureType: mode === 'read_text' ? 'DOCUMENT_TEXT_DETECTION' : 'TEXT_DETECTION',
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not capture camera frame.';
       setCameraError(msg);
@@ -154,7 +334,6 @@ export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
     }
   };
 
-  // Trigger capture when user speaks "Scan" / "Capture" / "Read now"
   useEffect(() => {
     if (externalCaptureTrigger !== lastTriggerRef.current) {
       lastTriggerRef.current = externalCaptureTrigger;
@@ -166,7 +345,11 @@ export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    await analyzeBlob(file);
+    setLiveScanning(false);
+    await analyzeBlob(file, {
+      isLive: false,
+      ocrFeatureType: 'DOCUMENT_TEXT_DETECTION',
+    });
   };
 
   const title =
@@ -204,6 +387,7 @@ export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
       <div className="overflow-hidden rounded-xl border border-navy-700 bg-navy-950">
         <video
           ref={videoRef}
+          autoPlay
           playsInline
           muted
           aria-label="Live camera preview"
@@ -244,6 +428,27 @@ export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
                 <ScanEye className="h-5 w-5" aria-hidden="true" />
               )}
               {isAnalyzing ? 'Analyzing...' : 'Capture & Analyze (or say "Scan")'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setLiveScanning((prev) => !prev)}
+              className={`flex min-h-[54px] items-center justify-center gap-2 rounded-xl border-2 px-5 py-3 text-base font-bold transition-colors ${
+                liveScanning
+                  ? 'border-teal-400 bg-teal-950 text-teal-200 hover:bg-teal-900'
+                  : 'border-softblue-300/40 bg-navy-950 text-white hover:border-teal-400'
+              }`}
+            >
+              {liveScanning ? (
+                <>
+                  <Pause className="h-5 w-5" aria-hidden="true" />
+                  Pause Live
+                </>
+              ) : (
+                <>
+                  <Play className="h-5 w-5" aria-hidden="true" />
+                  Start Live
+                </>
+              )}
             </button>
             <button
               type="button"

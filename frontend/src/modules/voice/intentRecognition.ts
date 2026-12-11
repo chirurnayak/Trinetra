@@ -71,7 +71,7 @@ const LOCAL_RULES: LocalRule[] = [
   },
   {
     intent: 'repeat',
-    patterns: [/\brepeat\b/i, /\bsay that again\b/i, /\bpardon\b/i, /\bwhat did you say\b/i],
+    patterns: [/\brepeat\b/i, /\bread again\b/i, /\bsay that again\b/i, /\bpardon\b/i, /\bwhat did you say\b/i],
     confidence: 0.92,
     needsConfirmation: false,
   },
@@ -111,6 +111,7 @@ const LOCAL_RULES: LocalRule[] = [
       /\bsurroundings\b/i,
       /\bwhat is happening around me\b/i,
       /\bdescribe my surroundings\b/i,
+      /\bshow my surroundings\b/i,
       /\bsee my surroundings\b/i,
       /\bwhat is around me\b/i,
     ],
@@ -122,6 +123,7 @@ const LOCAL_RULES: LocalRule[] = [
     patterns: [
       /\bobject detection\b/i,
       /\bidentify objects?\b/i,
+      /\bdetect objects?\b/i,
       /\bwhat is in front\b/i,
       /\btake me to object detection\b/i,
     ],
@@ -136,7 +138,15 @@ const LOCAL_RULES: LocalRule[] = [
   },
   {
     intent: 'read_text',
-    patterns: [/\bread text\b/i, /\bread document\b/i, /\bread sign\b/i, /\bocr\b/i, /\bread this\b/i, /\bsignboard\b/i],
+    patterns: [
+      /\bread (?:the )?text\b/i,
+      /\bread what(?:'s| is) in front\b/i,
+      /\bread document\b/i,
+      /\bread sign\b/i,
+      /\bocr\b/i,
+      /\bread this\b/i,
+      /\bsignboard\b/i,
+    ],
     confidence: 0.92,
     needsConfirmation: false,
   },

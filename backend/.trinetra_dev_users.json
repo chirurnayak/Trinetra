@@ -1,0 +1,16 @@
+{
+  "usr_4cd37df476fe41de": {
+    "user_id": "usr_4cd37df476fe41de",
+    "full_name": "Chirag",
+    "phone_number": "+916360939787",
+    "registration_timestamp": "2026-12-11T20:47:48.895638+00:00",
+    "last_login_at": "2026-12-11T20:47:48.895638+00:00",
+    "emergency_contacts": [],
+    "preferences": {
+      "speech_rate": 0.96,
+      "prefer_elevenlabs": true,
+      "high_contrast": true
+    },
+    "auth_provider": "voice_profile"
+  }
+}

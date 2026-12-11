@@ -1,4 +1,10 @@
-export type CameraPermissionState = 'idle' | 'starting' | 'active' | 'denied' | 'unavailable' | 'error';
+export type CameraPermissionState =
+  | 'idle'
+  | 'starting'
+  | 'active'
+  | 'denied'
+  | 'unavailable'
+  | 'error';
 
 export function isCameraSupported(): boolean {
   return (
@@ -7,11 +13,28 @@ export function isCameraSupported(): boolean {
   );
 }
 
+export interface CaptureFrameOptions {
+  maxDimension?: number;
+  quality?: number;
+}
+
 export class CameraController {
   private stream: MediaStream | null = null;
+  private startPromise: Promise<MediaStream> | null = null;
 
   public get isActive(): boolean {
-    return this.stream !== null;
+    if (!this.stream) return false;
+    return this.stream.getVideoTracks().some((t) => t.readyState === 'live');
+  }
+
+  public async attachToVideo(videoElement: HTMLVideoElement | null): Promise<void> {
+    if (!videoElement || !this.stream) return;
+    if (videoElement.srcObject !== this.stream) {
+      videoElement.srcObject = this.stream;
+    }
+    await videoElement.play().catch(() => {
+      // Autoplay promise may reject in headless/test environments
+    });
   }
 
   public async start(videoElement: HTMLVideoElement | null): Promise<MediaStream> {
@@ -19,41 +42,50 @@ export class CameraController {
       throw new Error('Camera access is not supported in this browser. You can upload an image instead.');
     }
 
-    this.stop();
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: 'environment' },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        },
-        audio: false,
-      });
-
-      this.stream = stream;
-      if (videoElement) {
-        videoElement.srcObject = stream;
-        await videoElement.play().catch(() => {
-          // Autoplay promise may reject in headless/test environments
-        });
-      }
-      return stream;
-    } catch (err) {
-      if (err instanceof DOMException) {
-        if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
-          throw new Error(
-            'Camera permission was denied. Please allow camera access or upload an image file.',
-          );
-        }
-        if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
-          throw new Error('No camera was detected on this device. You can upload an image instead.');
-        }
-      }
-      throw new Error(
-        err instanceof Error ? err.message : 'Unable to start device camera.',
-      );
+    // Reuse existing live stream when switching between vision modes to avoid unnecessary restarts
+    if (this.isActive && this.stream) {
+      await this.attachToVideo(videoElement);
+      return this.stream;
     }
+
+    if (this.startPromise) {
+      const existing = await this.startPromise;
+      await this.attachToVideo(videoElement);
+      return existing;
+    }
+
+    this.startPromise = (async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 960 },
+            height: { ideal: 540 },
+          },
+          audio: false,
+        });
+
+        this.stream = stream;
+        await this.attachToVideo(videoElement);
+        return stream;
+      } catch (err) {
+        if (err instanceof DOMException) {
+          if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+            throw new Error(
+              'Camera permission required. Please allow camera access in your browser settings or upload an image file.',
+            );
+          }
+          if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+            throw new Error('No camera was detected on this device. You can upload an image instead.');
+          }
+        }
+        throw new Error(err instanceof Error ? err.message : 'Unable to start device camera.');
+      } finally {
+        this.startPromise = null;
+      }
+    })();
+
+    return this.startPromise;
   }
 
   public stop(videoElement?: HTMLVideoElement | null): void {
@@ -66,13 +98,21 @@ export class CameraController {
     }
   }
 
-  public captureFrameBlob(videoElement: HTMLVideoElement | null): Promise<Blob> {
-    if (!videoElement || !this.stream) {
+  public captureFrameBlob(
+    videoElement: HTMLVideoElement | null,
+    options: CaptureFrameOptions = {},
+  ): Promise<Blob> {
+    if (!videoElement || !this.isActive) {
       return Promise.reject(new Error('Camera is not active. Start the camera or upload an image.'));
     }
 
-    const width = videoElement.videoWidth || 640;
-    const height = videoElement.videoHeight || 480;
+    const { maxDimension = 640, quality = 0.72 } = options;
+    const rawW = videoElement.videoWidth || 640;
+    const rawH = videoElement.videoHeight || 480;
+    const scale = Math.min(1, maxDimension / Math.max(rawW, rawH));
+    const width = Math.max(1, Math.round(rawW * scale));
+    const height = Math.max(1, Math.round(rawH * scale));
+
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
@@ -94,8 +134,17 @@ export class CameraController {
           resolve(blob);
         },
         'image/jpeg',
-        0.85,
+        quality,
       );
     });
   }
+}
+
+let sharedCameraController: CameraController | null = null;
+
+export function getSharedCameraController(): CameraController {
+  if (!sharedCameraController) {
+    sharedCameraController = new CameraController();
+  }
+  return sharedCameraController;
 }

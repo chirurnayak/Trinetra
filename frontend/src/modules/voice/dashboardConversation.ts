@@ -144,6 +144,11 @@ type ProfileSubStep =
   | 'confirm_contact'
   | 'change_preferences';
 
+export interface VisionLiveSignal {
+  action: 'start_live' | 'pause' | 'resume' | 'stop';
+  seq: number;
+}
+
 export interface DashboardConversationSnapshot {
   activeModule: DashboardModuleId;
   memory: Record<string, string>;
@@ -153,6 +158,7 @@ export interface DashboardConversationSnapshot {
   profileSubStep: ProfileSubStep;
   statusNote: string | null;
   visionCaptureCounter: number;
+  visionLiveSignal: VisionLiveSignal | null;
   reminders: MedicineReminder[];
   emergencyCountdownActive: boolean;
   emergencyCountdownSeconds: number;
@@ -194,6 +200,8 @@ export class DashboardConversationController {
   private pendingContactPhone = '';
   private statusNote: string | null = null;
   private visionCaptureCounter = 0;
+  private visionSignalSeq = 0;
+  private visionLiveSignal: VisionLiveSignal | null = null;
   private reminders: MedicineReminder[] = [];
   private emergencyCountdownActive = false;
   private emergencyCountdownSeconds = 5;
@@ -248,6 +256,7 @@ export class DashboardConversationController {
       profileSubStep: this.profileSubStep,
       statusNote: this.statusNote,
       visionCaptureCounter: this.visionCaptureCounter,
+      visionLiveSignal: this.visionLiveSignal,
       reminders: [...this.reminders],
       emergencyCountdownActive: this.emergencyCountdownActive,
       emergencyCountdownSeconds: this.emergencyCountdownSeconds,
@@ -424,7 +433,24 @@ export class DashboardConversationController {
       moduleId === 'surroundings' ||
       moduleId === 'object_detection' ||
       moduleId === 'obstacle_detection' ||
-      moduleId === 'read_text' ||
+      moduleId === 'read_text'
+    ) {
+      this.visionSignalSeq += 1;
+      this.visionLiveSignal = { action: 'start_live', seq: this.visionSignalSeq };
+      const startPhrase =
+        moduleId === 'object_detection'
+          ? 'Opening camera. Object detection started.'
+          : moduleId === 'obstacle_detection'
+            ? 'Opening camera. Obstacle detection started.'
+            : moduleId === 'read_text'
+              ? 'Opening camera. Scanning for text.'
+              : 'Opening camera. Describing your surroundings.';
+      this.statusNote = `${label} live scanning active. Say "Pause scanning", "Stop scanning", or "Take a photo".`;
+      await this.speakPromptAndListen(startPhrase);
+      return;
+    }
+
+    if (
       moduleId === 'medicine_assistance' ||
       moduleId === 'prescription_reader'
     ) {
@@ -484,6 +510,44 @@ export class DashboardConversationController {
     if (this.profileSubStep !== 'none') {
       await this.handleProfileSubStep(trimmed);
       return;
+    }
+
+    if (
+      this.activeModule === 'surroundings' ||
+      this.activeModule === 'object_detection' ||
+      this.activeModule === 'obstacle_detection' ||
+      this.activeModule === 'read_text'
+    ) {
+      if (/\b(stop scanning|stop camera)\b/i.test(trimmed)) {
+        this.visionSignalSeq += 1;
+        this.visionLiveSignal = { action: 'stop', seq: this.visionSignalSeq };
+        this.statusNote = 'Scanning stopped.';
+        await this.speakPromptAndListen('Scanning stopped.');
+        return;
+      }
+      if (/\b(pause scanning|pause)\b/i.test(trimmed)) {
+        this.visionSignalSeq += 1;
+        this.visionLiveSignal = { action: 'pause', seq: this.visionSignalSeq };
+        this.statusNote = 'Scanning paused.';
+        await this.speakPromptAndListen('Scanning paused. Say Resume scanning when ready.');
+        return;
+      }
+      if (/\b(start live scanning|resume scanning|resume)\b/i.test(trimmed)) {
+        this.visionSignalSeq += 1;
+        this.visionLiveSignal = { action: 'resume', seq: this.visionSignalSeq };
+        this.statusNote = 'Live scanning resumed.';
+        await this.speakPromptAndListen('Resuming live scanning.');
+        return;
+      }
+      if (/\b(take a photo|capture this|upload this image)\b/i.test(trimmed)) {
+        this.visionSignalSeq += 1;
+        this.visionLiveSignal = { action: 'pause', seq: this.visionSignalSeq };
+        this.visionCaptureCounter += 1;
+        this.statusNote = 'Capturing single photo for analysis...';
+        this.engine.setExecuting('Capturing photo...');
+        this.emit();
+        return;
+      }
     }
 
     if (

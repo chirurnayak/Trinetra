@@ -140,6 +140,8 @@ def build_obstacle_response(
 def _decode_rgb_image(image_bytes: bytes) -> Tuple[Image.Image, int, int]:
     try:
         img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+        if max(img.size) > 960:
+            img.thumbnail((960, 960), Image.Resampling.LANCZOS)
         width, height = img.size
         if width <= 0 or height <= 0:
             raise ValueError("Invalid image dimensions.")

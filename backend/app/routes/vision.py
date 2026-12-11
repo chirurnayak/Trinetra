@@ -1,8 +1,9 @@
-"""Smart Vision API routes: YOLO object/obstacle detection and Cloud Vision OCR."""
+"""Smart Vision API routes: YOLO object/obstacle/surroundings detection and Cloud Vision OCR."""
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+import asyncio
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 
-from app.ai.ocr_service import extract_text_cloud_vision
+from app.ai.ocr_service import OcrFeatureType, extract_text_cloud_vision
 from app.ai.yolo_detector import (
     VisionDetector,
     analyze_objects_from_bytes,
@@ -68,9 +69,9 @@ async def detect_objects(
     image: UploadFile = File(...),
     detector: VisionDetector = Depends(_detector_dep),
 ) -> ObjectDetectionResponse:
-    """Run YOLO object detection on an uploaded camera frame or image."""
+    """Run YOLO object detection on an uploaded camera frame or image off the event loop."""
     image_bytes = await _read_validated_image(image)
-    return analyze_objects_from_bytes(image_bytes, detector)
+    return await asyncio.to_thread(analyze_objects_from_bytes, image_bytes, detector)
 
 
 @router.post("/detect-obstacles", response_model=ObstacleDetectionResponse)
@@ -78,9 +79,9 @@ async def detect_obstacles(
     image: UploadFile = File(...),
     detector: VisionDetector = Depends(_detector_dep),
 ) -> ObstacleDetectionResponse:
-    """Analyze a camera frame for nearby forward-path obstacles."""
+    """Analyze a camera frame for nearby forward-path obstacles off the event loop."""
     image_bytes = await _read_validated_image(image)
-    return analyze_obstacles_from_bytes(image_bytes, detector)
+    return await asyncio.to_thread(analyze_obstacles_from_bytes, image_bytes, detector)
 
 
 @router.post("/surroundings", response_model=SurroundingsAnalysisResponse)
@@ -90,14 +91,15 @@ async def analyze_surroundings(
 ) -> SurroundingsAnalysisResponse:
     """Describe multiple visible objects and spatial layout of the user's surroundings."""
     image_bytes = await _read_validated_image(image)
-    return analyze_surroundings_from_bytes(image_bytes, detector)
+    return await asyncio.to_thread(analyze_surroundings_from_bytes, image_bytes, detector)
 
 
 @router.post("/ocr", response_model=OcrResponse)
 async def read_text_ocr(
     image: UploadFile = File(...),
+    feature_type: OcrFeatureType = Query(default="TEXT_DETECTION"),
     settings: Settings = Depends(get_settings),
 ) -> OcrResponse:
     """Extract readable text from documents, labels, or signboards via Cloud Vision."""
     image_bytes = await _read_validated_image(image)
-    return await extract_text_cloud_vision(image_bytes, settings)
+    return await extract_text_cloud_vision(image_bytes, settings, feature_type=feature_type)

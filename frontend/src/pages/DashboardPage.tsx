@@ -347,6 +347,7 @@ export const DashboardPage: React.FC = () => {
           <SmartVisionPanel
             mode={activeModule as SmartVisionMode}
             externalCaptureTrigger={dashSnapshot.visionCaptureCounter}
+            liveSignal={dashSnapshot.visionLiveSignal}
             onSpeakResult={(text) => dashboardController.announceVisionResult(text)}
           />
         )}

@@ -300,33 +300,88 @@ export async function fetchVisionCapabilities(): Promise<VisionCapabilitiesRespo
   return data;
 }
 
-async function postVisionImage<T>(endpoint: string, imageBlob: Blob, idToken?: string): Promise<T> {
-  const formData = new FormData();
-  formData.append('image', imageBlob, 'frame.jpg');
-  try {
+async function postVisionImage<T>(
+  endpoint: string,
+  imageBlob: Blob,
+  options: {
+    idToken?: string;
+    signal?: AbortSignal;
+    params?: Record<string, string>;
+    retryOnce?: boolean;
+  } = {},
+): Promise<T> {
+  const { idToken, signal, params, retryOnce = true } = options;
+  const runOnce = async (): Promise<T> => {
+    const formData = new FormData();
+    formData.append('image', imageBlob, 'frame.jpg');
     const { data } = await httpClient.post<T>(endpoint, formData, {
       headers: idToken ? authHeaders(idToken) : undefined,
+      params,
+      signal,
+      timeout: 25000,
     });
     return data;
+  };
+
+  try {
+    return await runOnce();
   } catch (err) {
+    if (signal?.aborted || axios.isCancel(err)) {
+      throw err;
+    }
+    const isTransient =
+      axios.isAxiosError(err) &&
+      (!err.response ||
+        err.response.status === 502 ||
+        err.response.status === 504 ||
+        err.code === 'ECONNABORTED');
+    if (retryOnce && isTransient) {
+      try {
+        return await runOnce();
+      } catch (retryErr) {
+        throw new Error(extractAxiosErrorMessage(retryErr, 'Vision analysis failed'));
+      }
+    }
     throw new Error(extractAxiosErrorMessage(err, 'Vision analysis failed'));
   }
 }
 
-export function detectObjectsInImage(imageBlob: Blob): Promise<ObjectDetectionResponse> {
-  return postVisionImage<ObjectDetectionResponse>('/vision/detect-objects', imageBlob);
+export function detectObjectsInImage(
+  imageBlob: Blob,
+  signal?: AbortSignal,
+): Promise<ObjectDetectionResponse> {
+  return postVisionImage<ObjectDetectionResponse>('/vision/detect-objects', imageBlob, { signal });
 }
 
-export function detectObstaclesInImage(imageBlob: Blob): Promise<ObstacleDetectionResponse> {
-  return postVisionImage<ObstacleDetectionResponse>('/vision/detect-obstacles', imageBlob);
+export function detectObstaclesInImage(
+  imageBlob: Blob,
+  signal?: AbortSignal,
+): Promise<ObstacleDetectionResponse> {
+  return postVisionImage<ObstacleDetectionResponse>('/vision/detect-obstacles', imageBlob, {
+    signal,
+  });
 }
 
-export function analyzeSurroundingsInImage(imageBlob: Blob): Promise<SurroundingsAnalysisResponse> {
-  return postVisionImage<SurroundingsAnalysisResponse>('/vision/surroundings', imageBlob);
+export function analyzeSurroundingsInImage(
+  imageBlob: Blob,
+  signal?: AbortSignal,
+): Promise<SurroundingsAnalysisResponse> {
+  return postVisionImage<SurroundingsAnalysisResponse>('/vision/surroundings', imageBlob, {
+    signal,
+  });
 }
 
-export function extractTextFromImage(imageBlob: Blob): Promise<OcrResponse> {
-  return postVisionImage<OcrResponse>('/vision/ocr', imageBlob);
+export function extractTextFromImage(
+  imageBlob: Blob,
+  options: {
+    featureType?: 'TEXT_DETECTION' | 'DOCUMENT_TEXT_DETECTION';
+    signal?: AbortSignal;
+  } = {},
+): Promise<OcrResponse> {
+  return postVisionImage<OcrResponse>('/vision/ocr', imageBlob, {
+    signal: options.signal,
+    params: options.featureType ? { feature_type: options.featureType } : undefined,
+  });
 }
 
 export function identifyMedicineImage(
@@ -336,7 +391,7 @@ export function identifyMedicineImage(
   return postVisionImage<MedicineIdentificationResponse>(
     '/healthcare/medicine/identify',
     imageBlob,
-    idToken,
+    { idToken },
   );
 }
 
@@ -347,7 +402,7 @@ export function readPrescriptionImage(
   return postVisionImage<PrescriptionReadResponse>(
     '/healthcare/prescriptions/read',
     imageBlob,
-    idToken,
+    { idToken },
   );
 }
 
