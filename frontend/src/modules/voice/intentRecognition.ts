@@ -25,8 +25,8 @@ const ALLOWED_INTENTS = new Set<TrinetraIntent>([
   'healthcare_assistance',
   'emergency',
   'navigation',
-  'bus_booking',
   'my_profile',
+  'follow_up',
   'exit',
   'unknown',
 ]);
@@ -101,7 +101,12 @@ const LOCAL_RULES: LocalRule[] = [
   },
   {
     intent: 'cancel',
-    patterns: [/\bcancel\b/i, /\bstop\b/i, /\bnever mind\b/i],
+    patterns: [
+      /\bstop (?:obstacle detection|object detection|navigation|listening)\b/i,
+      /\bcancel\b/i,
+      /\bstop\b/i,
+      /\bnever mind\b/i,
+    ],
     confidence: 0.9,
     needsConfirmation: false,
   },
@@ -125,6 +130,8 @@ const LOCAL_RULES: LocalRule[] = [
       /\bidentify objects?\b/i,
       /\bdetect objects?\b/i,
       /\bwhat is in front\b/i,
+      /\bwhat do you see\b/i,
+      /\bnear my feet\b/i,
       /\btake me to object detection\b/i,
     ],
     confidence: 0.92,
@@ -140,6 +147,7 @@ const LOCAL_RULES: LocalRule[] = [
     intent: 'read_text',
     patterns: [
       /\bread (?:the )?text\b/i,
+      /\bread (?:the |that )?(?:board|signboard|document|notice|menu|book)\b/i,
       /\bread what(?:'s| is) in front\b/i,
       /\bread document\b/i,
       /\bread sign\b/i,
@@ -171,6 +179,7 @@ const LOCAL_RULES: LocalRule[] = [
   {
     intent: 'navigation',
     patterns: [
+      /\bwhere am i\b/i,
       /\bnavigate\b/i,
       /\bnavigation\b/i,
       /\bdirections\b/i,
@@ -183,19 +192,23 @@ const LOCAL_RULES: LocalRule[] = [
   },
   {
     intent: 'healthcare_assistance',
-    patterns: [/\bhealthcare\b/i, /\bhospital\b/i, /\bclinic\b/i, /\bdoctor\b/i, /\bappointment\b/i],
+    patterns: [/\bhealthcare\b/i, /\bhospital\b/i, /\bclinic\b/i, /\bpharmacy\b/i],
     confidence: 0.9,
-    needsConfirmation: false,
-  },
-  {
-    intent: 'bus_booking',
-    patterns: [/\bbus\b/i, /\bbook a bus\b/i, /\bticket\b/i, /\bbus booking\b/i],
-    confidence: 0.92,
     needsConfirmation: false,
   },
   {
     intent: 'my_profile',
     patterns: [/\bprofile\b/i, /\bmy account\b/i, /\bemergency contact\b/i, /\bsettings\b/i, /\bpreferences\b/i],
+    confidence: 0.91,
+    needsConfirmation: false,
+  },
+  {
+    intent: 'follow_up',
+    patterns: [
+      /\btell me more about\b/i,
+      /\b(?:first|second|third|1st|2nd|3rd)\s+(?:paragraph|line)\b/i,
+      /\bsummarize\b/i,
+    ],
     confidence: 0.91,
     needsConfirmation: false,
   },
@@ -215,6 +228,9 @@ function extractLocalEntities(
   const entities: Record<string, string> = {};
 
   if (intent === 'navigation') {
+    if (/\bwhere am i\b/i.test(normalizedText)) {
+      entities.nav_action = 'where_am_i';
+    }
     const match = normalizedText.match(/(?:navigate to|take me to|directions to|route to|go to)\s+(.+)/i);
     if (match?.[1]) {
       const dest = match[1].replace(/[.?!]+$/g, '').trim();
@@ -227,15 +243,6 @@ function extractLocalEntities(
       entities.destination = memory.last_facility;
     } else if (memory?.destination) {
       entities.destination = memory.destination;
-    }
-  } else if (intent === 'bus_booking') {
-    const routeMatch = normalizedText.match(/\bfrom\s+([a-z0-9\s]+?)\s+to\s+([a-z0-9\s]+)/i);
-    if (routeMatch?.[1] && routeMatch?.[2]) {
-      entities.source = routeMatch[1].replace(/[.?!]+$/g, '').trim();
-      entities.destination = routeMatch[2].replace(/[.?!]+$/g, '').trim();
-    } else {
-      if (memory?.bus_source) entities.source = memory.bus_source;
-      if (memory?.bus_destination) entities.destination = memory.bus_destination;
     }
   } else if (intent === 'medicine_reminders') {
     const timeMatch = normalizedText.match(/\bat\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)/i);
@@ -277,7 +284,6 @@ export function classifyCommandCategory(
     intent === 'medicine_reminders' ||
     intent === 'healthcare_assistance' ||
     intent === 'navigation' ||
-    intent === 'bus_booking' ||
     intent === 'my_profile'
   ) {
     return 'GLOBAL_NAVIGATION';
@@ -358,7 +364,21 @@ export async function recognizeIntent(params: {
 }): Promise<IntentResult> {
   const local = recognizeIntentLocally(params.transcript, params.expectedType, params.memory);
 
-  if ((local.intent !== 'unknown' && local.confidence >= 0.92) || params.useBackend === false) {
+  const trivialFastIntents = new Set<TrinetraIntent>([
+    'new_user',
+    'existing_user',
+    'confirm_yes',
+    'confirm_no',
+    'repeat',
+    'help',
+    'cancel',
+    'go_back',
+    'dashboard',
+  ]);
+  if (
+    params.useBackend === false ||
+    (trivialFastIntents.has(local.intent) && local.confidence >= 0.9)
+  ) {
     return local;
   }
 
@@ -375,6 +395,10 @@ export async function recognizeIntent(params: {
       : 'unknown';
     return {
       intent,
+      targetModule: remote.target_module,
+      requiresCamera: remote.requires_camera,
+      confirmationPrompt: remote.confirmation_prompt,
+      clarificationQuestion: remote.clarification_question,
       category: classifyCommandCategory(intent),
       confidence: remote.confidence,
       entities: remote.entities ?? {},

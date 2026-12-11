@@ -28,6 +28,9 @@ class UserRepository(Protocol):
     def get_user_by_phone(self, phone_number: str) -> Optional[UserProfileResponse]:
         ...
 
+    def get_password_hash_by_phone(self, phone_number: str) -> Optional[str]:
+        ...
+
     def save_registered_user(
         self,
         uid: str,
@@ -36,6 +39,7 @@ class UserRepository(Protocol):
         emergency_contact: Optional[EmergencyContact] = None,
         preferences: Optional[UserPreferences] = None,
         auth_provider: str = "voice_profile",
+        password_hash: Optional[str] = None,
     ) -> UserProfileResponse:
         ...
 
@@ -96,6 +100,20 @@ class FirestoreUserRepository:
             return UserProfileResponse(**data)
         return None
 
+    def get_password_hash_by_phone(self, phone_number: str) -> Optional[str]:
+        db = self._get_client()
+        docs = (
+            db.collection(USERS_COLLECTION)
+            .where("phone_number", "==", phone_number)
+            .limit(1)
+            .stream()
+        )
+        for doc in docs:
+            data = doc.to_dict() or {}
+            val = data.get("password_hash")
+            return str(val) if val else None
+        return None
+
     def save_registered_user(
         self,
         uid: str,
@@ -104,6 +122,7 @@ class FirestoreUserRepository:
         emergency_contact: Optional[EmergencyContact] = None,
         preferences: Optional[UserPreferences] = None,
         auth_provider: str = "voice_profile",
+        password_hash: Optional[str] = None,
     ) -> UserProfileResponse:
         db = self._get_client()
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -130,6 +149,8 @@ class FirestoreUserRepository:
             "preferences": prefs_dict,
             "auth_provider": auth_provider,
         }
+        if password_hash:
+            payload["password_hash"] = password_hash
         doc_ref.set(payload)
         logger.info("Saved Firestore profile for user_id=%s", uid)
         return UserProfileResponse(**payload)
@@ -210,6 +231,14 @@ class LocalDevUserRepository:
                 return UserProfileResponse(**raw)
         return None
 
+    def get_password_hash_by_phone(self, phone_number: str) -> Optional[str]:
+        users = self._load()
+        for raw in users.values():
+            if raw.get("phone_number") == phone_number:
+                val = raw.get("password_hash")
+                return str(val) if val else None
+        return None
+
     def save_registered_user(
         self,
         uid: str,
@@ -218,6 +247,7 @@ class LocalDevUserRepository:
         emergency_contact: Optional[EmergencyContact] = None,
         preferences: Optional[UserPreferences] = None,
         auth_provider: str = "voice_profile",
+        password_hash: Optional[str] = None,
     ) -> UserProfileResponse:
         users = self._load()
         if uid in users or self.get_user_by_phone(phone_number) is not None:
@@ -236,6 +266,8 @@ class LocalDevUserRepository:
             "preferences": (preferences or UserPreferences()).model_dump(),
             "auth_provider": auth_provider,
         }
+        if password_hash:
+            payload["password_hash"] = password_hash
         users[uid] = payload
         self._save(users)
         logger.warning("Saved profile to local dev store (Firestore unconfigured): user_id=%s", uid)

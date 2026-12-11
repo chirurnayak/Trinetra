@@ -20,6 +20,7 @@ import {
   fetchVisionCapabilities,
 } from '../../services/apiClient';
 import type {
+  DetectedObject,
   ObjectDetectionResponse,
   ObstacleDetectionResponse,
   OcrResponse,
@@ -41,6 +42,7 @@ export type SmartVisionMode =
 interface SmartVisionPanelProps {
   mode: SmartVisionMode;
   onSpeakResult: (text: string) => Promise<void>;
+  onVisionUpdate?: (summary: string, detections?: DetectedObject[]) => void;
   externalCaptureTrigger: number;
   liveSignal?: VisionLiveSignal | null;
 }
@@ -48,6 +50,7 @@ interface SmartVisionPanelProps {
 export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
   mode,
   onSpeakResult,
+  onVisionUpdate,
   externalCaptureTrigger,
   liveSignal = null,
 }) => {
@@ -187,6 +190,7 @@ export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
           setSurroundingsResult(null);
           setOcrResult(null);
           speechText = res.spoken_summary;
+          onVisionUpdate?.(res.spoken_summary, res.detections);
           signature = res.detections.map((d) => `${d.label}:${d.direction}`).join('|') || 'none';
         } else if (mode === 'obstacle_detection') {
           const res = await detectObstaclesInImage(blob, controller.signal);
@@ -205,6 +209,7 @@ export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
           setObstacleResult(null);
           setOcrResult(null);
           speechText = res.spoken_description;
+          onVisionUpdate?.(res.spoken_description, res.detections);
           signature = res.detections.map((d) => `${d.label}:${d.direction}`).join('|') || 'empty';
         } else {
           const res = await extractTextFromImage(blob, {

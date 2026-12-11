@@ -15,6 +15,7 @@ class InMemoryTestUserRepository:
 
     def __init__(self) -> None:
         self.users: Dict[str, UserProfileResponse] = {}
+        self.password_hashes: Dict[str, str] = {}
 
     def get_user_by_uid(self, uid: str) -> Optional[UserProfileResponse]:
         return self.users.get(uid)
@@ -25,6 +26,9 @@ class InMemoryTestUserRepository:
                 return profile
         return None
 
+    def get_password_hash_by_phone(self, phone_number: str) -> Optional[str]:
+        return self.password_hashes.get(phone_number)
+
     def save_registered_user(
         self,
         uid: str,
@@ -33,6 +37,7 @@ class InMemoryTestUserRepository:
         emergency_contact: Optional[EmergencyContact] = None,
         preferences: Optional[UserPreferences] = None,
         auth_provider: str = "voice_profile",
+        password_hash: Optional[str] = None,
     ) -> UserProfileResponse:
         if uid in self.users or self.get_user_by_phone(phone_number) is not None:
             from fastapi import HTTPException, status
@@ -54,6 +59,8 @@ class InMemoryTestUserRepository:
             auth_provider=auth_provider,
         )
         self.users[uid] = profile
+        if password_hash:
+            self.password_hashes[phone_number] = password_hash
         return profile
 
     def record_login(self, uid: str) -> Optional[UserProfileResponse]:
@@ -133,12 +140,13 @@ def test_register_login_and_me_flow_without_otp() -> None:
         )
         assert pre_login.status_code == 404
 
-        # Register new user with name + phone number (no OTP)
+        # Register new user with name + phone number + password (no OTP)
         reg_resp = client.post(
             "/api/v1/auth/register",
             json={
                 "full_name": "  asha   rao ",
                 "phone_number": "+919876543210",
+                "password": "StrongPassword123",
                 "emergency_contact": {
                     "name": "Ravi Rao",
                     "phone_number": "+919811122233",
@@ -151,21 +159,30 @@ def test_register_login_and_me_flow_without_otp() -> None:
         assert profile["user_id"].startswith("usr_")
         assert profile["full_name"] == "asha rao"
         assert profile["phone_number"] == "+919876543210"
-        assert profile["auth_provider"] == "voice_profile"
+        assert profile["auth_provider"] == "password_auth"
+        assert "password_hash" not in profile
+        assert "password" not in profile
         assert profile["session_token"].startswith("trinetra-profile:")
         assert len(profile["emergency_contacts"]) == 1
 
         # Duplicate registration with same phone number is rejected (409 Conflict)
         dup_resp = client.post(
             "/api/v1/auth/register",
-            json={"full_name": "asha rao", "phone_number": "+919876543210"},
+            json={"full_name": "asha rao", "phone_number": "+919876543210", "password": "StrongPassword123"},
         )
         assert dup_resp.status_code == 409
 
-        # Existing user login retrieves profile by phone number
+        # Wrong password rejected (401)
+        bad_login = client.post(
+            "/api/v1/auth/login",
+            json={"phone_number": "+919876543210", "password": "WrongPassword"},
+        )
+        assert bad_login.status_code == 401
+
+        # Existing user login retrieves profile with valid phone + password
         login_resp = client.post(
             "/api/v1/auth/login",
-            json={"phone_number": "+919876543210"},
+            json={"phone_number": "+919876543210", "password": "StrongPassword123"},
         )
         assert login_resp.status_code == 200
         assert login_resp.json()["full_name"] == "asha rao"

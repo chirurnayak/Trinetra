@@ -4,7 +4,21 @@
     "full_name": "Chirag",
     "phone_number": "+916360939787",
     "registration_timestamp": "2026-12-11T20:47:48.895638+00:00",
-    "last_login_at": "2026-12-11T20:47:48.895638+00:00",
+    "last_login_at": "2026-12-11T22:26:28.949568+00:00",
+    "emergency_contacts": [],
+    "preferences": {
+      "speech_rate": 0.96,
+      "prefer_elevenlabs": true,
+      "high_contrast": true
+    },
+    "auth_provider": "voice_profile"
+  },
+  "usr_aa7e3e007b084db2": {
+    "user_id": "usr_aa7e3e007b084db2",
+    "full_name": "Pawan Kulal",
+    "phone_number": "+918045623212",
+    "registration_timestamp": "2026-12-11T22:37:26.518555+00:00",
+    "last_login_at": "2026-12-11T22:37:26.518555+00:00",
     "emergency_contacts": [],
     "preferences": {
       "speech_rate": 0.96,

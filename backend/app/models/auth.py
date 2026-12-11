@@ -24,10 +24,11 @@ class EmergencyContact(BaseModel):
 
 
 class RegisterUserRequest(BaseModel):
-    """Convenience voice registration payload (name + phone number, no OTP)."""
+    """User registration payload with name, phone number, and optional/mobile password."""
 
     full_name: str = Field(..., min_length=2, max_length=120)
     phone_number: str = Field(..., description="Normalized E.164 phone number, e.g., +919876543210")
+    password: Optional[str] = Field(default=None, min_length=6, max_length=128)
     emergency_contact: Optional[EmergencyContact] = None
     preferences: Optional["UserPreferences"] = None
 
@@ -49,9 +50,10 @@ class RegisterUserRequest(BaseModel):
 
 
 class LoginUserRequest(BaseModel):
-    """Convenience profile lookup by registered phone number (no OTP)."""
+    """User login payload by phone number and password."""
 
     phone_number: str = Field(..., description="Normalized E.164 phone number, e.g., +919876543210")
+    password: Optional[str] = Field(default=None, min_length=1, max_length=128)
 
     @field_validator("phone_number")
     @classmethod

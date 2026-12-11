@@ -1,11 +1,10 @@
 import {
   addEmergencyContact,
-  createBusBooking,
   createMedicineReminder,
   deleteMedicineReminder,
   listMedicineReminders,
   planNavigationRoute,
-  searchBusServices,
+  requestFollowUpAnswer,
   searchNavigationDestinations,
   triggerEmergencySos,
   updateUserPreferences,
@@ -14,6 +13,7 @@ import {
 import type { EmergencyContact, UserPreferences, UserProfile } from '../../types/auth';
 import type { EmergencySosRecord } from '../../types/emergency';
 import type { MedicineReminder, ReminderFrequency } from '../../types/healthcare';
+import type { DetectedObject } from '../../types/vision';
 import type { TrinetraIntent } from '../../types/voice';
 import { getCurrentGeoCoordinates } from '../emergency/geolocation';
 import { formatLocalDateYYYYMMDD } from '../reminders/reminderScheduler';
@@ -39,7 +39,6 @@ export type DashboardModuleId =
   | 'healthcare_assistance'
   | 'emergency'
   | 'navigation'
-  | 'bus_booking'
   | 'my_profile';
 
 export interface DashboardModuleDescriptor {
@@ -122,13 +121,6 @@ export const DASHBOARD_MODULES: DashboardModuleDescriptor[] = [
     phaseStatus: 'Active',
   },
   {
-    id: 'bus_booking',
-    title: 'Bus Booking',
-    description: 'Search and book bus routes using voice.',
-    sampleVoiceCommand: 'Book a bus from Mangalore to Udupi',
-    phaseStatus: 'Active',
-  },
-  {
     id: 'my_profile',
     title: 'My Profile',
     description: 'Read your verified profile and manage emergency contacts.',
@@ -177,7 +169,7 @@ export interface DashboardControllerOptions {
 }
 
 const HELP_DASHBOARD_PROMPT =
-  'You can say Surroundings, Object Detection, Obstacle Detection, Read Text, Medicine Assistance, Prescription Reader, Medicine Reminders, Healthcare Assistance, Emergency, Navigation, Bus Booking, My Profile, Go Back, Return to Dashboard, or Exit.';
+  'You can say Surroundings, Object Detection, Obstacle Detection, Read Text, Medicine Assistance, Prescription Reader, Medicine Reminders, Emergency, Navigation, My Profile, Go Back, Return to Dashboard, or Exit.';
 
 export class DashboardConversationController {
   private readonly engine: VoiceEngine;
@@ -202,6 +194,8 @@ export class DashboardConversationController {
   private visionCaptureCounter = 0;
   private visionSignalSeq = 0;
   private visionLiveSignal: VisionLiveSignal | null = null;
+  private latestVisionSummary = '';
+  private latestDetections: DetectedObject[] = [];
   private reminders: MedicineReminder[] = [];
   private emergencyCountdownActive = false;
   private emergencyCountdownSeconds = 5;
@@ -472,15 +466,7 @@ export class DashboardConversationController {
     if (moduleId === 'healthcare_assistance') {
       this.statusNote = 'Healthcare Assistance active.';
       await this.speakPromptAndListen(
-        'Healthcare Assistance opened. You can search hospitals or clinics and submit an appointment request.',
-      );
-      return;
-    }
-
-    if (moduleId === 'bus_booking') {
-      this.statusNote = 'Bus Booking active.';
-      await this.speakPromptAndListen(
-        'Bus Booking opened. You can say Book a bus from Mangalore to Udupi, or switch between Passenger and Driver mode.',
+        'Healthcare Assistance opened. You can scan medicine packaging, read a prescription, or manage medicine reminders.',
       );
       return;
     }
@@ -492,7 +478,13 @@ export class DashboardConversationController {
   }
 
   public async announceVisionResult(text: string): Promise<void> {
+    this.latestVisionSummary = text;
     await this.speakPromptAndListen(text);
+  }
+
+  public updateLatestVisionContext(summary: string, detections: DetectedObject[] = []): void {
+    this.latestVisionSummary = summary;
+    this.latestDetections = detections;
   }
 
   public async handleUserInput(raw: string): Promise<void> {
@@ -537,6 +529,23 @@ export class DashboardConversationController {
         this.visionLiveSignal = { action: 'resume', seq: this.visionSignalSeq };
         this.statusNote = 'Live scanning resumed.';
         await this.speakPromptAndListen('Resuming live scanning.');
+        return;
+      }
+      if (/\b(near my feet|lower part|on the floor)\b/i.test(trimmed)) {
+        const lowerObjects = this.latestDetections.filter((d) => d.bbox.y_max >= 0.65);
+        if (lowerObjects.length > 0) {
+          const labels = lowerObjects.map((d) => d.label).join(', ');
+          await this.speakPromptAndListen(
+            `I can see ${labels} near the lower part of the camera view. Please proceed carefully.`,
+          );
+          return;
+        }
+        this.visionCaptureCounter += 1;
+        this.emit();
+        return;
+      }
+      if (/\b(what do you see|what is in front|what's in front)\b/i.test(trimmed) && this.latestVisionSummary) {
+        await this.speakPromptAndListen(this.latestVisionSummary);
         return;
       }
       if (/\b(take a photo|capture this|upload this image)\b/i.test(trimmed)) {
@@ -645,10 +654,6 @@ export class DashboardConversationController {
         await this.handleNavigationIntent(result.entities);
         return;
 
-      case 'bus_booking':
-        await this.handleBusBookingIntent(result.entities);
-        return;
-
       case 'medicine_reminders':
         await this.handleMedicineReminderIntent(result.entities, trimmed);
         return;
@@ -660,12 +665,52 @@ export class DashboardConversationController {
       case 'medicine_assistance':
       case 'prescription_reader':
       case 'healthcare_assistance':
+        if (
+          result.source === 'gemini' &&
+          result.requiresCamera &&
+          result.confirmationPrompt &&
+          this.activeModule !== result.intent
+        ) {
+          const target = result.intent;
+          const prompt = result.confirmationPrompt;
+          this.engine.setPendingConfirmation({
+            prompt,
+            actionLabel: `Open ${target.replace(/_/g, ' ')}`,
+            isSecurityConfirmation: false,
+            onConfirm: async () => {
+              await this.selectModule(target);
+            },
+            onCancel: async () => 'Cancelled. What would you like to do instead?',
+          });
+          await this.speakPromptAndListen(prompt);
+          return;
+        }
         await this.selectModule(result.intent);
         return;
 
+      case 'follow_up': {
+        try {
+          const reply = await requestFollowUpAnswer({
+            question: trimmed,
+            latestVisionSummary: this.latestVisionSummary,
+            latestDetections: this.latestDetections as unknown as Array<Record<string, unknown>>,
+          });
+          await this.speakPromptAndListen(reply.answer);
+        } catch {
+          await this.speakPromptAndListen(
+            this.latestVisionSummary || 'I do not have a recent scan to reference yet.',
+          );
+        }
+        return;
+      }
+
       default:
+        if (result.clarificationQuestion) {
+          await this.speakPromptAndListen(result.clarificationQuestion);
+          return;
+        }
         await this.speakPromptAndListen(
-          `I heard "${result.normalizedText}". Say Help to hear all 12 Trinetra commands, or say Repeat.`,
+          `I heard "${result.normalizedText}". Say Help to hear all Trinetra commands, or say Repeat.`,
         );
     }
   }
@@ -921,6 +966,26 @@ export class DashboardConversationController {
   private async handleNavigationIntent(entities: Record<string, string>): Promise<void> {
     await this.navigationManager.switchTo('navigation');
 
+    if (entities.nav_action === 'where_am_i') {
+      try {
+        const gps = await getCurrentGeoCoordinates();
+        if (!gps) {
+          const msg = 'GPS location is currently unavailable. Please allow location access.';
+          this.statusNote = msg;
+          await this.speakPromptAndListen(msg);
+          return;
+        }
+        const msg = `Your current GPS location is latitude ${gps.latitude.toFixed(4)}, longitude ${gps.longitude.toFixed(4)}.`;
+        this.statusNote = msg;
+        await this.speakPromptAndListen(msg);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to determine your GPS location.';
+        this.statusNote = msg;
+        await this.speakPromptAndListen(msg);
+      }
+      return;
+    }
+
     const destination = entities.destination?.trim();
     if (!destination) {
       this.statusNote = 'Navigation active. Say "Navigate to the nearest hospital" or choose a shortcut.';
@@ -992,69 +1057,6 @@ export class DashboardConversationController {
       this.statusNote = message;
       await this.speakPromptAndListen(`${message} What would you like to do next?`);
     }
-  }
-
-  private async handleBusBookingIntent(entities: Record<string, string>): Promise<void> {
-    await this.navigationManager.switchTo('bus_booking');
-
-    if (entities.source && entities.destination) {
-      this.memory.bus_source = entities.source;
-      this.memory.bus_destination = entities.destination;
-      const prompt = `You selected ${entities.source} to ${entities.destination}. Is that correct? Please say Yes or No.`;
-      this.engine.setPendingConfirmation({
-        prompt,
-        actionLabel: `Confirm bus route: ${entities.source} to ${entities.destination}`,
-        isSecurityConfirmation: false,
-        onConfirm: async () => {
-          try {
-            const results = await searchBusServices(entities.source, entities.destination);
-            if (results.length === 0) {
-              this.statusNote = `No live bus services found for ${entities.source} → ${entities.destination}.`;
-              return `No active bus services were found from ${entities.source} to ${entities.destination}. You can load demonstration routes or register a bus in the Driver Portal.`;
-            }
-            const first = results[0];
-            this.statusNote = `Found ${results.length} bus(es) from ${entities.source} to ${entities.destination}.`;
-            const confirmBookingPrompt = `Found ${results.length} service${results.length > 1 ? 's' : ''}. ${first.bus_name} departs at ${first.departure_time} with ${first.available_seats} seats at ${first.fare_inr} rupees. Say Yes to book one seat, or No to browse all options.`;
-            this.engine.setPendingConfirmation({
-              prompt: confirmBookingPrompt,
-              actionLabel: `Book 1 seat on ${first.bus_name}`,
-              isSecurityConfirmation: false,
-              onConfirm: async () => {
-                const token = this.getIdToken();
-                if (!token) {
-                  return 'Please sign in with Firebase OTP to confirm a bus booking.';
-                }
-                const booking = await createBusBooking(token, {
-                  service_id: first.id,
-                  passenger_name: this.userProfile.full_name,
-                  seats_requested: 1,
-                });
-                this.statusNote = `Confirmed booking ${booking.booking_code}.`;
-                return booking.spoken_confirmation;
-              },
-              onCancel: async () =>
-                'Okay, you can review available buses on screen or search another route.',
-            });
-            return confirmBookingPrompt;
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : 'Bus search failed.';
-            this.statusNote = msg;
-            return `${msg} What would you like to do next?`;
-          }
-        },
-        onCancel: async () => {
-          delete this.memory.bus_source;
-          delete this.memory.bus_destination;
-          return 'Bus route cleared. Please tell me your source and destination.';
-        },
-      });
-      await this.speakPromptAndListen(prompt);
-      return;
-    }
-
-    await this.speakPromptAndListen(
-      'Bus Booking selected. You can say Book a bus from Mangalore to Udupi.',
-    );
   }
 
   private async handleMedicineReminderIntent(

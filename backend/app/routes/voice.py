@@ -6,12 +6,18 @@ from fastapi.responses import Response
 
 from app.config import Settings, get_settings
 from app.models.voice import (
+    FollowUpRequest,
+    FollowUpResponse,
     IntentParseRequest,
     IntentParseResponse,
     SpeechSynthesisRequest,
     VoiceCapabilitiesResponse,
 )
-from app.services.intent_service import SUPPORTED_INTENTS, parse_intent_with_gemini
+from app.services.intent_service import (
+    SUPPORTED_INTENTS,
+    answer_follow_up_question,
+    parse_intent_with_gemini,
+)
 from app.services.tts_service import synthesize_speech_elevenlabs
 
 logger = logging.getLogger(__name__)
@@ -60,3 +66,19 @@ async def parse_intent(
         history=payload.history,
         memory=payload.memory,
     )
+
+
+@router.post("/follow-up", response_model=FollowUpResponse)
+async def follow_up_question(
+    payload: FollowUpRequest,
+    settings: Settings = Depends(get_settings),
+) -> FollowUpResponse:
+    """Answer contextual follow-up questions about recent vision or OCR output."""
+    answer, source = await answer_follow_up_question(
+        question=payload.question,
+        latest_vision_summary=payload.latest_vision_summary,
+        latest_detections=payload.latest_detections,
+        latest_ocr_text=payload.latest_ocr_text,
+        settings=settings,
+    )
+    return FollowUpResponse(answer=answer, source=source)

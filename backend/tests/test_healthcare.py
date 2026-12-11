@@ -215,20 +215,5 @@ def test_healthcare_routes_reminders_prescriptions_and_appointments() -> None:
             fac_resp = client.get("/api/v1/healthcare/facilities?query=hospital")
             assert fac_resp.status_code == 200
             assert fac_resp.json()["facilities"][0]["name"] == "City Care Hospital"
-
-        # Appointment request never falsely claims confirmed booking
-        appt_resp = client.post(
-            "/api/v1/healthcare/appointments",
-            json={
-                "facility_name": "City Care Hospital",
-                "preferred_date": "2026-12-15",
-                "preferred_time": "10:30 AM",
-            },
-        )
-        assert appt_resp.status_code == 201
-        appt = appt_resp.json()
-        assert appt["status"] == "requested_pending_provider_confirmation"
-        assert appt["provider_confirmed"] is False
-        assert "pending provider confirmation" in appt["spoken_confirmation"].lower()
     finally:
         app.dependency_overrides.clear()

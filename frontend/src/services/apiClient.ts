@@ -1,6 +1,5 @@
 import axios, { AxiosError } from 'axios';
 import type { EmergencyContact, UserPreferences, UserProfile } from '../types/auth';
-import type { BusBooking, BusService, DriverProfile } from '../types/bus';
 import type {
   EmergencyCapabilitiesResponse,
   EmergencySosRecord,
@@ -165,6 +164,11 @@ export interface BackendVoiceCapabilitiesResponse {
 
 export interface BackendIntentResponse {
   intent: string;
+  target_module?: string;
+  required_permissions?: string[];
+  requires_camera?: boolean;
+  confirmation_prompt?: string | null;
+  clarification_question?: string | null;
   confidence: number;
   entities: Record<string, string>;
   source: 'gemini' | 'rule_based';
@@ -185,6 +189,25 @@ export interface AuthStatusResponse {
 
 export async function fetchBackendHealth(): Promise<BackendHealthResponse> {
   const { data } = await httpClient.get<BackendHealthResponse>('/health');
+  return data;
+}
+
+export async function requestFollowUpAnswer(params: {
+  question: string;
+  latestVisionSummary?: string;
+  latestDetections?: Array<Record<string, unknown>>;
+  latestOcrText?: string;
+}): Promise<{ answer: string; source: string }> {
+  const { data } = await httpClient.post<{ answer: string; source: string }>(
+    '/voice/follow-up',
+    {
+      question: params.question,
+      latest_vision_summary: params.latestVisionSummary || null,
+      latest_detections: params.latestDetections ?? [],
+      latest_ocr_text: params.latestOcrText || null,
+    },
+    { timeout: 6000 },
+  );
   return data;
 }
 
@@ -619,160 +642,5 @@ export async function planNavigationRoute(params: {
     return data;
   } catch (err) {
     throw new Error(extractAxiosErrorMessage(err, 'Route generation failed'));
-  }
-}
-
-export async function searchBusServices(source = '', destination = ''): Promise<BusService[]> {
-  try {
-    const { data } = await httpClient.get<BusService[]>('/bus/services', {
-      params: { source: source.trim(), destination: destination.trim() },
-    });
-    return data;
-  } catch (err) {
-    throw new Error(extractAxiosErrorMessage(err, 'Bus search failed'));
-  }
-}
-
-export async function seedDemoBusRoutes(idToken: string): Promise<BusService[]> {
-  try {
-    const { data } = await httpClient.post<BusService[]>('/bus/demo/seed', undefined, {
-      headers: authHeaders(idToken),
-    });
-    return data;
-  } catch (err) {
-    throw new Error(extractAxiosErrorMessage(err, 'Demo route seeding failed'));
-  }
-}
-
-export async function createBusBooking(
-  idToken: string,
-  payload: { service_id: string; passenger_name?: string; seats_requested: number },
-): Promise<BusBooking> {
-  try {
-    const { data } = await httpClient.post<BusBooking>('/bus/bookings', payload, {
-      headers: authHeaders(idToken),
-    });
-    return data;
-  } catch (err) {
-    throw new Error(extractAxiosErrorMessage(err, 'Bus booking failed'));
-  }
-}
-
-export async function listPassengerBusBookings(idToken: string): Promise<BusBooking[]> {
-  try {
-    const { data } = await httpClient.get<BusBooking[]>('/bus/bookings', {
-      headers: authHeaders(idToken),
-    });
-    return data;
-  } catch (err) {
-    throw new Error(extractAxiosErrorMessage(err, 'Failed to load bookings'));
-  }
-}
-
-export async function cancelPassengerBusBooking(
-  idToken: string,
-  bookingId: string,
-): Promise<BusBooking> {
-  try {
-    const { data } = await httpClient.post<BusBooking>(
-      `/bus/bookings/${bookingId}/cancel`,
-      undefined,
-      { headers: authHeaders(idToken) },
-    );
-    return data;
-  } catch (err) {
-    throw new Error(extractAxiosErrorMessage(err, 'Cancel booking failed'));
-  }
-}
-
-export async function fetchDriverProfile(idToken: string): Promise<DriverProfile | null> {
-  try {
-    const { data } = await httpClient.get<DriverProfile>('/bus/driver/me', {
-      headers: authHeaders(idToken),
-    });
-    return data;
-  } catch (err) {
-    if (axios.isAxiosError(err) && err.response?.status === 404) {
-      return null;
-    }
-    throw new Error(extractAxiosErrorMessage(err, 'Driver lookup failed'));
-  }
-}
-
-export async function registerBusDriver(
-  idToken: string,
-  payload: {
-    full_name: string;
-    license_number: string;
-    vehicle_number: string;
-    contact_phone?: string;
-  },
-): Promise<DriverProfile> {
-  try {
-    const { data } = await httpClient.post<DriverProfile>('/bus/driver/register', payload, {
-      headers: authHeaders(idToken),
-    });
-    return data;
-  } catch (err) {
-    throw new Error(extractAxiosErrorMessage(err, 'Driver registration failed'));
-  }
-}
-
-export async function createBusService(
-  idToken: string,
-  payload: {
-    bus_name: string;
-    bus_number: string;
-    source: string;
-    destination: string;
-    departure_time: string;
-    total_seats: number;
-    fare_inr: number;
-  },
-): Promise<BusService> {
-  try {
-    const { data } = await httpClient.post<BusService>('/bus/services', payload, {
-      headers: authHeaders(idToken),
-    });
-    return data;
-  } catch (err) {
-    throw new Error(extractAxiosErrorMessage(err, 'Failed to add bus route'));
-  }
-}
-
-export async function updateBusService(
-  idToken: string,
-  serviceId: string,
-  payload: { available_seats?: number; active?: boolean; departure_time?: string },
-): Promise<BusService> {
-  try {
-    const { data } = await httpClient.patch<BusService>(`/bus/services/${serviceId}`, payload, {
-      headers: authHeaders(idToken),
-    });
-    return data;
-  } catch (err) {
-    throw new Error(extractAxiosErrorMessage(err, 'Failed to update bus service'));
-  }
-}
-
-export async function listDriverBusServices(idToken: string): Promise<BusService[]> {
-  try {
-    const { data } = await httpClient.get<BusService[]>('/bus/driver/services', {
-      headers: authHeaders(idToken),
-    });
-    return data;
-  } catch (err) {
-    throw new Error(extractAxiosErrorMessage(err, 'Failed to load driver services'));
-  }
-}
-
-export async function listDriverBusBookings(idToken: string): Promise<BusBooking[]> {
-  try {
-    const { data } = await httpClient.get<BusBooking[]>('/bus/driver/bookings', {
-      headers: authHeaders(idToken),
-    });
-    return data;
-  } catch (err) {
-    throw new Error(extractAxiosErrorMessage(err, 'Failed to load driver bookings'));
   }
 }

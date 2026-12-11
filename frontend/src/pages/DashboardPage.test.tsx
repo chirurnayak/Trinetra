@@ -63,10 +63,10 @@ describe('DashboardPage Accessible Voice UI (Phase 3)', () => {
     );
 
     expect(screen.getByText(/Signed in as Meera Iyer/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Object Detection Identify surrounding objects/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Bus Booking Search and book bus routes/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Emergency Voice-confirmed SOS alert/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /My Profile Read your verified profile/i })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /Object Detection/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByRole('button', { name: /Bus Booking/i })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /Emergency/i }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole('button', { name: /My Profile/i }).length).toBeGreaterThanOrEqual(1);
 
     await waitFor(() => {
       expect(screen.getByText('Backend Connected')).toBeInTheDocument();

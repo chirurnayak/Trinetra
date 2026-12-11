@@ -37,11 +37,32 @@ class IntentParseResponse(BaseModel):
     """Structured intent interpretation returned to the frontend voice engine."""
 
     intent: str
+    target_module: str = "home"
+    required_permissions: List[str] = Field(default_factory=list)
+    requires_camera: bool = False
+    confirmation_prompt: Optional[str] = None
+    clarification_question: Optional[str] = None
     confidence: float = Field(..., ge=0.0, le=1.0)
     entities: Dict[str, str] = Field(default_factory=dict)
     source: str = Field(..., description="'gemini' or 'rule_based'")
     needs_confirmation: bool = False
     normalized_text: str
+
+
+class FollowUpRequest(BaseModel):
+    """Contextual follow-up question about previously captured vision/OCR output."""
+
+    question: str = Field(..., min_length=1, max_length=600)
+    latest_vision_summary: Optional[str] = None
+    latest_detections: List[Dict[str, object]] = Field(default_factory=list)
+    latest_ocr_text: Optional[str] = None
+
+
+class FollowUpResponse(BaseModel):
+    """Spoken answer to a contextual follow-up question."""
+
+    answer: str
+    source: str
 
 
 class VoiceCapabilitiesResponse(BaseModel):

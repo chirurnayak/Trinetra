@@ -33,11 +33,94 @@ SUPPORTED_INTENTS: List[str] = [
     "healthcare_assistance",
     "emergency",
     "navigation",
-    "bus_booking",
     "my_profile",
+    "follow_up",
     "exit",
     "unknown",
 ]
+
+INTENT_MODULE_METADATA: Dict[str, Dict[str, object]] = {
+    "surroundings": {
+        "target_module": "surroundings",
+        "required_permissions": ["camera"],
+        "requires_camera": True,
+        "needs_confirmation": True,
+        "confirmation_prompt": "You want me to describe your surroundings. Shall I start the live camera scan?",
+    },
+    "object_detection": {
+        "target_module": "object_detection",
+        "required_permissions": ["camera"],
+        "requires_camera": True,
+        "needs_confirmation": True,
+        "confirmation_prompt": "You want me to identify objects in front of you. Shall I start the live camera scan?",
+    },
+    "obstacle_detection": {
+        "target_module": "obstacle_detection",
+        "required_permissions": ["camera"],
+        "requires_camera": True,
+        "needs_confirmation": True,
+        "confirmation_prompt": "You want me to check for obstacles ahead. Shall I start the live camera scan?",
+    },
+    "read_text": {
+        "target_module": "read_text",
+        "required_permissions": ["camera"],
+        "requires_camera": True,
+        "needs_confirmation": True,
+        "confirmation_prompt": "You want me to read text using the camera. Shall I start live text scanning?",
+    },
+    "medicine_assistance": {
+        "target_module": "medicine_assistance",
+        "required_permissions": ["camera"],
+        "requires_camera": True,
+        "needs_confirmation": True,
+        "confirmation_prompt": "You want me to scan medicine packaging. Shall I open the camera?",
+    },
+    "prescription_reader": {
+        "target_module": "prescription_reader",
+        "required_permissions": ["camera"],
+        "requires_camera": True,
+        "needs_confirmation": True,
+        "confirmation_prompt": "You want me to read your prescription. Shall I open the camera?",
+    },
+    "navigation": {
+        "target_module": "navigation",
+        "required_permissions": ["location"],
+        "requires_camera": False,
+        "needs_confirmation": False,
+        "confirmation_prompt": None,
+    },
+    "emergency": {
+        "target_module": "emergency",
+        "required_permissions": ["location"],
+        "requires_camera": False,
+        "needs_confirmation": True,
+        "confirmation_prompt": "Do you need emergency assistance?",
+    },
+}
+
+
+def _enrich_response(resp: IntentParseResponse) -> IntentParseResponse:
+    meta = INTENT_MODULE_METADATA.get(resp.intent, {})
+    target_module = str(meta.get("target_module", resp.intent if resp.intent != "unknown" else "home"))
+    req_perms = list(meta.get("required_permissions", []))  # type: ignore[arg-type]
+    req_cam = bool(meta.get("requires_camera", False))
+    conf_prompt = meta.get("confirmation_prompt")
+    needs_conf = resp.needs_confirmation or bool(meta.get("needs_confirmation", False))
+    clarification = (
+        "I am not completely sure which feature you meant. Would you like object detection, text reading, surroundings description, or navigation?"
+        if resp.intent == "unknown" or resp.confidence < 0.5
+        else None
+    )
+    return resp.model_copy(
+        update={
+            "target_module": target_module,
+            "required_permissions": req_perms,
+            "requires_camera": req_cam,
+            "needs_confirmation": needs_conf,
+            "confirmation_prompt": str(conf_prompt) if conf_prompt else resp.confirmation_prompt,
+            "clarification_question": clarification,
+        }
+    )
 
 # Ordered keyword patterns: (intent, patterns, confidence, needs_confirmation)
 INTENT_RULES: List[Tuple[str, List[str], float, bool]] = [
@@ -59,8 +142,7 @@ INTENT_RULES: List[Tuple[str, List[str], float, bool]] = [
     ("medicine_reminders", [r"\breminder\b", r"\bremind me\b", r"\bmedicine schedule\b", r"\bshow reminders\b", r"\bdelete a reminder\b"], 0.92, False),
     ("medicine_assistance", [r"\bmedicine\b", r"\btablet\b", r"\bpill\b", r"\bdrug\b", r"\bpackaging\b"], 0.89, False),
     ("navigation", [r"\bnavigate\b", r"\bnavigation\b", r"\bdirections\b", r"\btake me (?:to|there)\b", r"\broute to\b", r"\bgo (?:to|there)\b"], 0.92, False),
-    ("healthcare_assistance", [r"\bhealthcare\b", r"\bhospital\b", r"\bclinic\b", r"\bdoctor\b", r"\bappointment\b"], 0.90, False),
-    ("bus_booking", [r"\bbus\b", r"\bbook a bus\b", r"\bticket\b", r"\bbus booking\b"], 0.92, False),
+    ("healthcare_assistance", [r"\bhealthcare\b", r"\bhospital\b", r"\bclinic\b", r"\bpharmacy\b"], 0.90, False),
     ("my_profile", [r"\bprofile\b", r"\bmy account\b", r"\bemergency contact\b", r"\bsettings\b", r"\bpreferences\b"], 0.91, False),
     ("exit", [r"\bexit\b", r"\bquit\b", r"\blog\s?out\b", r"\bsign\s?out\b", r"\bgoodbye\b", r"\bclose\b"], 0.90, True),
 ]
@@ -90,17 +172,6 @@ def _extract_entities(
             entities["destination"] = memory["last_facility"]
         elif memory and memory.get("destination"):
             entities["destination"] = memory["destination"]
-
-    elif intent == "bus_booking":
-        route_match = re.search(r"\bfrom\s+([a-z0-9\s]+?)\s+to\s+([a-z0-9\s]+)", lowered)
-        if route_match:
-            entities["source"] = route_match.group(1).strip(" .?!")
-            entities["destination"] = route_match.group(2).strip(" .?!")
-        else:
-            if memory and memory.get("bus_source"):
-                entities["source"] = memory["bus_source"]
-            if memory and memory.get("bus_destination"):
-                entities["destination"] = memory["bus_destination"]
 
     elif intent == "medicine_reminders":
         time_match = re.search(r"\bat\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)", lowered)
@@ -173,10 +244,15 @@ async def parse_intent_with_gemini(
     history: Optional[List[ConversationTurn]] = None,
     memory: Optional[Dict[str, str]] = None,
 ) -> IntentParseResponse:
-    """Use Gemini API when configured, falling back safely to deterministic rules."""
-    rule_result = parse_intent_rule_based(transcript, expected_type, memory=memory)
+    """Use Gemini API for semantic intent understanding, with deterministic rule fallback."""
+    rule_result = _enrich_response(
+        parse_intent_rule_based(transcript, expected_type, memory=memory)
+    )
 
-    if rule_result.intent != "unknown" and rule_result.confidence >= 0.92:
+    if expected_type == "yes_no" and rule_result.intent in ("confirm_yes", "confirm_no", "cancel"):
+        return rule_result
+
+    if rule_result.intent in ("confirm_yes", "confirm_no", "repeat", "help", "cancel", "go_back", "dashboard") and rule_result.confidence >= 0.92:
         return rule_result
 
     if not settings.gemini_configured:
@@ -188,8 +264,17 @@ async def parse_intent_with_gemini(
         history_text = "\n".join(f"- {turn.role}: {turn.text}" for turn in recent)
 
     prompt = (
-        "You are an intent classifier for Trinetra, a voice-first assistive app for visually impaired users.\n"
-        f"Allowed intents: {', '.join(SUPPORTED_INTENTS)}.\n"
+        "You are the semantic intent resolver for Trinetra, a voice-first assistive system for blind and visually impaired users.\n"
+        f"Allowed intents (strict allowlist): {', '.join(SUPPORTED_INTENTS)}.\n"
+        "Intent mapping guidance:\n"
+        "- 'What is in front of me?', 'Tell me what you can see', 'Identify objects nearby' -> object_detection\n"
+        "- 'Describe my surroundings', 'What is in my surroundings?', 'Can you tell me what is around me?' -> surroundings\n"
+        "- 'Is anything blocking my way?', 'Can I walk forward?', 'Check obstacles' -> obstacle_detection\n"
+        "- 'Read this', 'What is written here?', 'Read that board', 'Tell me what this paper says', 'Can you read this document?' -> read_text\n"
+        "- 'What medicine is this?', 'Read this medicine label' -> medicine_assistance\n"
+        "- 'Read my prescription' -> prescription_reader\n"
+        "- 'Take me to the nearest hospital', 'Where am I?', 'Take me there', 'Navigate to ...' -> navigation\n"
+        "- 'Tell me more about the chair', 'Read the second paragraph again', 'Summarize this' -> follow_up\n"
         f"Current workflow context: {context or 'general'}.\n"
         f"Expected answer type: {expected_type or 'any'}.\n"
         f"Remembered context memory: {json.dumps(memory or {})}.\n"
@@ -200,15 +285,29 @@ async def parse_intent_with_gemini(
 
     try:
         client = genai.Client(api_key=settings.gemini_api_key)
-        response = await asyncio.to_thread(
-            client.models.generate_content,
-            model=settings.gemini_model,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                temperature=0.1,
-                response_mime_type="application/json",
-            ),
-        )
+        try:
+            response = await asyncio.to_thread(
+                client.models.generate_content,
+                model=settings.gemini_model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    temperature=0.1,
+                    response_mime_type="application/json",
+                ),
+            )
+        except Exception as model_exc:
+            if "404" in str(model_exc) or "NOT_FOUND" in str(model_exc):
+                response = await asyncio.to_thread(
+                    client.models.generate_content,
+                    model="gemini-3.5-flash-lite",
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        temperature=0.1,
+                        response_mime_type="application/json",
+                    ),
+                )
+            else:
+                raise
         raw_text = response.text or "{}"
         parsed = json.loads(raw_text)
         intent = parsed.get("intent", "unknown")
@@ -218,16 +317,89 @@ async def parse_intent_with_gemini(
         confidence = max(0.0, min(1.0, confidence))
         entities = parsed.get("entities") if isinstance(parsed.get("entities"), dict) else {}
         entities_str = {str(k): str(v) for k, v in entities.items()}
+        merged_entities = {**rule_result.entities, **entities_str}
         needs_conf = bool(parsed.get("needs_confirmation", intent in ("emergency", "exit")))
 
-        return IntentParseResponse(
-            intent=intent,
-            confidence=confidence,
-            entities=entities_str,
-            source="gemini",
-            needs_confirmation=needs_conf,
-            normalized_text=_normalize_transcript(transcript),
+        return _enrich_response(
+            IntentParseResponse(
+                intent=intent,
+                confidence=confidence,
+                entities=merged_entities,
+                source="gemini",
+                needs_confirmation=needs_conf,
+                normalized_text=_normalize_transcript(transcript),
+            )
         )
     except Exception as exc:
         logger.warning("Gemini intent parsing failed (%s); using rule-based fallback.", exc)
         return rule_result
+
+
+async def answer_follow_up_question(
+    question: str,
+    latest_vision_summary: Optional[str],
+    latest_detections: List[Dict[str, object]],
+    latest_ocr_text: Optional[str],
+    settings: Settings,
+) -> tuple[str, str]:
+    """Answer contextual follow-up questions grounded strictly in recent vision/OCR output."""
+    q_lower = question.lower()
+    if latest_ocr_text:
+        para_match = re.search(r"(?:paragraph|line)\s+(\d+|first|second|third)", q_lower)
+        if para_match:
+            word_map = {"first": 1, "second": 2, "third": 3}
+            raw_idx = para_match.group(1)
+            idx = word_map.get(raw_idx) or int(raw_idx)
+            paragraphs = [p.strip() for p in re.split(r"\n+", latest_ocr_text) if p.strip()]
+            if 1 <= idx <= len(paragraphs):
+                return paragraphs[idx - 1], "context_ocr"
+            return (
+                f"There are only {len(paragraphs)} lines or paragraphs in the extracted text.",
+                "context_ocr",
+            )
+
+    if not settings.gemini_configured:
+        if latest_vision_summary:
+            return latest_vision_summary, "context_fallback"
+        if latest_ocr_text:
+            return latest_ocr_text, "context_fallback"
+        return "I do not have a recent camera scan or document text to reference yet.", "context_fallback"
+
+    prompt = (
+        "You are Trinetra, a concise spoken assistant for a visually impaired user.\n"
+        "Answer the user's follow-up question strictly using ONLY the captured context below. Never invent unseen objects, distances, or medical advice.\n"
+        f"Latest vision summary: {latest_vision_summary or 'None'}\n"
+        f"Latest detected objects: {json.dumps(latest_detections[:8])}\n"
+        f"Latest extracted OCR text: {latest_ocr_text or 'None'}\n"
+        f"User question: {question}\n"
+        "Respond in 1 to 3 clear spoken sentences."
+    )
+    try:
+        client = genai.Client(api_key=settings.gemini_api_key)
+        try:
+            response = await asyncio.to_thread(
+                client.models.generate_content,
+                model=settings.gemini_model,
+                contents=prompt,
+                config=types.GenerateContentConfig(temperature=0.2),
+            )
+        except Exception as model_exc:
+            if "404" in str(model_exc) or "NOT_FOUND" in str(model_exc):
+                response = await asyncio.to_thread(
+                    client.models.generate_content,
+                    model="gemini-3.5-flash-lite",
+                    contents=prompt,
+                    config=types.GenerateContentConfig(temperature=0.2),
+                )
+            else:
+                raise
+        text = (response.text or "").strip()
+        if text:
+            return text, "gemini"
+    except Exception as exc:
+        logger.warning("Gemini follow-up failed (%s); returning stored context.", exc)
+
+    return (
+        latest_vision_summary or latest_ocr_text or "No recent scan context is available.",
+        "context_fallback",
+    )

@@ -9,6 +9,7 @@ from app.authentication.firebase_auth import (
     get_current_authenticated_user,
     is_firebase_admin_configured,
 )
+from app.authentication.password_utils import hash_password, verify_password
 from app.config import Settings, get_settings
 from app.database.user_repository import UserRepository, get_user_repository
 from app.models.auth import (
@@ -48,16 +49,19 @@ async def register_user(
     payload: RegisterUserRequest,
     repo: UserRepository = Depends(get_user_repository),
 ) -> UserProfileResponse:
-    """Create a voice-registered user profile without SMS or OTP verification."""
+    """Create a user profile with securely hashed password (no OTP/SMS)."""
     uid = f"usr_{uuid4().hex[:16]}"
-    logger.info("Registering voice profile uid=%s", uid)
+    pw_hash = hash_password(payload.password) if payload.password else None
+    provider = "password_auth" if pw_hash else "voice_profile"
+    logger.info("Registering user uid=%s provider=%s", uid, provider)
     profile = repo.save_registered_user(
         uid=uid,
         full_name=payload.full_name,
         phone_number=payload.phone_number,
         emergency_contact=payload.emergency_contact,
         preferences=payload.preferences,
-        auth_provider="voice_profile",
+        auth_provider=provider,
+        password_hash=pw_hash,
     )
     return profile.model_copy(update={"session_token": f"trinetra-profile:{profile.user_id}"})
 
@@ -67,15 +71,24 @@ async def login_user(
     payload: LoginUserRequest,
     repo: UserRepository = Depends(get_user_repository),
 ) -> UserProfileResponse:
-    """Look up an existing user profile by mobile number (convenience login, no OTP)."""
+    """Authenticate an existing user by mobile number and password."""
     existing = repo.get_user_by_phone(payload.phone_number)
     if existing is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="No Trinetra profile was found for this mobile number. Please register as a new user.",
+            detail="No Trinetra account was found for this mobile number. Please register as a new user.",
         )
+
+    stored_hash = repo.get_password_hash_by_phone(payload.phone_number)
+    if stored_hash:
+        if not payload.password or not verify_password(payload.password, stored_hash):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Incorrect phone number or password.",
+            )
+
     profile = repo.record_login(existing.user_id) or existing
-    logger.info("Loaded existing voice profile uid=%s", profile.user_id)
+    logger.info("Authenticated existing user uid=%s", profile.user_id)
     return profile.model_copy(update={"session_token": f"trinetra-profile:{profile.user_id}"})
 
 

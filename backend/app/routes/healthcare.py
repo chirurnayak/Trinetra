@@ -8,8 +8,6 @@ from app.authentication.firebase_auth import AuthenticatedUser, get_current_auth
 from app.config import Settings, get_settings
 from app.database.healthcare_repository import HealthcareRepository, get_healthcare_repository
 from app.models.healthcare import (
-    AppointmentRequestCreate,
-    AppointmentRequestRecord,
     FacilitySearchResponse,
     MedicineIdentificationResponse,
     MedicineReminder,
@@ -130,26 +128,3 @@ async def search_facilities(
     """Search hospitals and clinics using Google Places API."""
     _ = current_user
     return await search_healthcare_facilities(query=query, lat=lat, lng=lng, settings=settings)
-
-
-@router.get("/appointments", response_model=List[AppointmentRequestRecord])
-async def list_appointment_requests(
-    current_user: AuthenticatedUser = Depends(get_current_authenticated_user),
-    repo: HealthcareRepository = Depends(get_healthcare_repository),
-) -> List[AppointmentRequestRecord]:
-    """List saved healthcare appointment requests."""
-    return repo.list_appointment_requests(current_user.uid)
-
-
-@router.post(
-    "/appointments",
-    response_model=AppointmentRequestRecord,
-    status_code=status.HTTP_201_CREATED,
-)
-async def request_appointment(
-    payload: AppointmentRequestCreate,
-    current_user: AuthenticatedUser = Depends(get_current_authenticated_user),
-    repo: HealthcareRepository = Depends(get_healthcare_repository),
-) -> AppointmentRequestRecord:
-    """Record a voice-confirmed appointment request as pending provider confirmation."""
-    return repo.create_appointment_request(current_user.uid, payload)

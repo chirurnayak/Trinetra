@@ -88,10 +88,58 @@ async def detect_obstacles(
 async def analyze_surroundings(
     image: UploadFile = File(...),
     detector: VisionDetector = Depends(_detector_dep),
+    settings: Settings = Depends(get_settings),
 ) -> SurroundingsAnalysisResponse:
     """Describe multiple visible objects and spatial layout of the user's surroundings."""
     image_bytes = await _read_validated_image(image)
-    return await asyncio.to_thread(analyze_surroundings_from_bytes, image_bytes, detector)
+    yolo_res = await asyncio.to_thread(analyze_surroundings_from_bytes, image_bytes, detector)
+
+    if settings.gemini_configured:
+        try:
+            from google import genai
+            from google.genai import types
+
+            detected_labels = ", ".join(
+                f"{d.label} ({d.direction})" for d in yolo_res.detections[:8]
+            ) or "none"
+            prompt = (
+                "You are Trinetra assisting a blind user. Describe only what is clearly visible in this camera image "
+                "in 1 to 2 short spoken sentences. Mention relative positions (front, left, right) if clear. "
+                "Do NOT invent unseen objects or claim exact distances in meters. "
+                f"Detected objects from vision model: {detected_labels}."
+            )
+            client = genai.Client(api_key=settings.gemini_api_key)
+            contents = [
+                prompt,
+                types.Part.from_bytes(
+                    data=image_bytes,
+                    mime_type=image.content_type or "image/jpeg",
+                ),
+            ]
+            try:
+                resp = await asyncio.to_thread(
+                    client.models.generate_content,
+                    model=settings.gemini_model,
+                    contents=contents,
+                    config=types.GenerateContentConfig(temperature=0.2),
+                )
+            except Exception as model_exc:
+                if "404" in str(model_exc) or "NOT_FOUND" in str(model_exc):
+                    resp = await asyncio.to_thread(
+                        client.models.generate_content,
+                        model="gemini-3.5-flash-lite",
+                        contents=contents,
+                        config=types.GenerateContentConfig(temperature=0.2),
+                    )
+                else:
+                    raise
+            gemini_desc = (resp.text or "").strip()
+            if gemini_desc:
+                return yolo_res.model_copy(update={"spoken_description": gemini_desc})
+        except Exception:
+            pass
+
+    return yolo_res
 
 
 @router.post("/ocr", response_model=OcrResponse)

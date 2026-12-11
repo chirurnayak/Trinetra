@@ -15,7 +15,7 @@ const WELCOME_PROMPT =
   'Welcome to Trinetra, your personal healthcare and visual assistance companion. Are you a new user or an existing user?';
 
 const HELP_PROMPT =
-  'You can say New User, Existing User, Object Detection, Read Text, Medicine Assistance, Navigation, Bus Booking, or Emergency. Press Spacebar anytime to start listening or interrupt speech.';
+  'You can say New User, Existing User, Object Detection, Read Text, Medicine Assistance, Navigation, or Emergency. Press Spacebar anytime to start listening or interrupt speech.';
 
 const INTENT_LABELS: Partial<Record<TrinetraIntent, string>> = {
   object_detection: 'Object Detection',
@@ -27,7 +27,6 @@ const INTENT_LABELS: Partial<Record<TrinetraIntent, string>> = {
   healthcare_assistance: 'Healthcare Assistance',
   emergency: 'Emergency SOS',
   navigation: 'GPS Navigation',
-  bus_booking: 'Bus Booking',
   my_profile: 'My Profile',
   exit: 'Exit Session',
 };

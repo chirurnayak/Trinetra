@@ -45,13 +45,17 @@ export type TrinetraIntent =
   | 'healthcare_assistance'
   | 'emergency'
   | 'navigation'
-  | 'bus_booking'
   | 'my_profile'
+  | 'follow_up'
   | 'exit'
   | 'unknown';
 
 export interface IntentResult {
   intent: TrinetraIntent;
+  targetModule?: string;
+  requiresCamera?: boolean;
+  confirmationPrompt?: string | null;
+  clarificationQuestion?: string | null;
   category?: CommandPriorityCategory;
   confidence: number;
   entities: Record<string, string>;

@@ -4,7 +4,6 @@ import {
   Activity,
   AlertTriangle,
   ArrowRight,
-  Bus,
   Camera,
   CheckCircle2,
   Eye,
@@ -45,9 +44,9 @@ const FEATURE_CARDS = [
     badge: 'Medication Safety',
   },
   {
-    title: 'Voice Medicine Reminders & Clinics',
+    title: 'Voice Medicine Reminders & Healthcare',
     description:
-      'Schedule spoken reminders like "Remind me to take my medicine at 9 AM", search nearby clinics, and request appointments.',
+      'Schedule spoken reminders like "Remind me to take my medicine at 9 AM" and manage your daily doses.',
     icon: HeartPulse,
     badge: 'Care Continuity',
   },
@@ -59,9 +58,9 @@ const FEATURE_CARDS = [
     badge: 'SOS Response',
   },
   {
-    title: 'GPS Navigation & Bus Booking',
+    title: 'GPS Navigation & Nearby Care',
     description:
-      'Voice-guided destination search, route summaries, and full passenger/driver bus service search and seat booking.',
+      'Voice-guided destination search, nearby hospitals and pharmacies, and spoken route summaries.',
     icon: Navigation,
     badge: 'Mobility',
   },
@@ -479,13 +478,6 @@ export const LandingPage: React.FC = () => {
                   <div>
                     <p className="text-sm font-bold text-white">SPACEBAR Shortcut</p>
                     <p className="text-xs text-softblue-200">Never bypasses security confirmations</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-3 rounded-xl border border-navy-700 bg-navy-800 p-4">
-                  <Bus className="h-6 w-6 shrink-0 text-teal-400" aria-hidden="true" />
-                  <div>
-                    <p className="text-sm font-bold text-white">Passenger &amp; Driver Portals</p>
-                    <p className="text-xs text-softblue-200">Live inventory vs clearly labeled demos</p>
                   </div>
                 </div>
               </div>

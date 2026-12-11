@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
-  Bus,
   Camera,
   FileText,
   HeartPulse,
@@ -28,13 +27,11 @@ import {
   type DashboardModuleId,
 } from '../modules/voice';
 import {
-  HealthcareAppointmentsPanel,
   MedicineAndPrescriptionPanel,
   type MedicineVisionMode,
 } from '../modules/healthcare';
 import { EmergencySosPanel } from '../modules/emergency';
 import { NavigationPanel } from '../modules/navigation';
-import { BusBookingPanel } from '../modules/bus_booking';
 import { MedicineRemindersPanel, ReminderScheduler } from '../modules/reminders';
 import { SmartVisionPanel, type SmartVisionMode } from '../modules/vision';
 import {
@@ -55,7 +52,6 @@ const MODULE_ICONS: Record<DashboardModuleId, React.ReactNode> = {
   healthcare_assistance: <HeartPulse className="h-6 w-6" aria-hidden="true" />,
   emergency: <AlertTriangle className="h-6 w-6" aria-hidden="true" />,
   navigation: <Navigation className="h-6 w-6" aria-hidden="true" />,
-  bus_booking: <Bus className="h-6 w-6" aria-hidden="true" />,
   my_profile: <User className="h-6 w-6" aria-hidden="true" />,
 };
 
@@ -225,7 +221,7 @@ export const DashboardPage: React.FC = () => {
             'Read text',
             'My profile',
             'Navigation',
-            'Bus booking',
+            'Emergency',
             'Help',
           ]}
           onStartSession={() => void startVoiceSession()}
@@ -348,14 +344,22 @@ export const DashboardPage: React.FC = () => {
             mode={activeModule as SmartVisionMode}
             externalCaptureTrigger={dashSnapshot.visionCaptureCounter}
             liveSignal={dashSnapshot.visionLiveSignal}
+            onVisionUpdate={(summary, detections) =>
+              dashboardController.updateLatestVisionContext(summary, detections ?? [])
+            }
             onSpeakResult={(text) => dashboardController.announceVisionResult(text)}
           />
         )}
 
         {(activeModule === 'medicine_assistance' ||
-          activeModule === 'prescription_reader') && (
+          activeModule === 'prescription_reader' ||
+          activeModule === 'healthcare_assistance') && (
           <MedicineAndPrescriptionPanel
-            mode={activeModule as MedicineVisionMode}
+            mode={
+              activeModule === 'prescription_reader'
+                ? 'prescription_reader'
+                : ('medicine_assistance' as MedicineVisionMode)
+            }
             idToken={authController.getIdToken()}
             externalCaptureTrigger={dashSnapshot.visionCaptureCounter}
             onSpeakResult={(text) => dashboardController.announceVisionResult(text)}
@@ -368,13 +372,6 @@ export const DashboardPage: React.FC = () => {
             onCreateReminder={(payload) => dashboardController.createReminderAndNotify(payload)}
             onDeleteReminder={(id) => dashboardController.deleteReminderById(id)}
             onSpeakStatus={(text) => dashboardController.announceVisionResult(text)}
-          />
-        )}
-
-        {activeModule === 'healthcare_assistance' && (
-          <HealthcareAppointmentsPanel
-            idToken={authController.getIdToken()}
-            onSpeakResult={(text) => dashboardController.announceVisionResult(text)}
           />
         )}
 
@@ -400,22 +397,13 @@ export const DashboardPage: React.FC = () => {
           />
         )}
 
-        {activeModule === 'bus_booking' && (
-          <BusBookingPanel
-            idToken={authController.getIdToken()}
-            passengerName={dashSnapshot.userProfile.full_name}
-            initialSource={dashSnapshot.memory.bus_source ?? ''}
-            initialDestination={dashSnapshot.memory.bus_destination ?? ''}
-            onSpeakResult={(text) => dashboardController.announceVisionResult(text)}
-          />
-        )}
-
-        {/* Accessible 12-Intent Module Grid (supplementing voice control) */}
-        <section aria-label="Assistive feature modules" className="space-y-4">
-          <h2 className="text-xl font-bold text-navy-900">
-            Voice Commands &amp; Modules (No Visual Navigation Required)
-          </h2>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {/* Compact Accessible Feature Shortcuts */}
+        <section aria-label="Assistive feature shortcuts" className="rounded-2xl border border-softblue-200 bg-white p-5 shadow-sm space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-lg font-bold text-navy-900">Quick Accessible Shortcuts</h2>
+            <span className="text-xs font-semibold text-teal-800">Or speak any command</span>
+          </div>
+          <div className="flex flex-wrap gap-2.5">
             {DASHBOARD_MODULES.map((mod) => {
               const isSelected = activeModule === mod.id;
               const isEmergency = mod.id === 'emergency';
@@ -425,85 +413,19 @@ export const DashboardPage: React.FC = () => {
                   type="button"
                   onClick={() => void dashboardController.selectModule(mod.id)}
                   aria-pressed={isSelected}
-                  className={`flex min-h-[136px] flex-col justify-between rounded-2xl border-2 p-5 text-left shadow-sm transition-colors ${
+                  className={`inline-flex min-h-[48px] items-center gap-2 rounded-xl border-2 px-4 py-2 text-sm font-bold transition-colors ${
                     isSelected
-                      ? 'border-teal-600 bg-teal-50'
+                      ? 'border-teal-600 bg-teal-50 text-navy-900'
                       : isEmergency
-                        ? 'border-red-300 bg-white hover:border-red-500'
-                        : 'border-softblue-200 bg-white hover:border-teal-600'
+                        ? 'border-red-500 bg-red-50 text-red-900 hover:bg-red-100'
+                        : 'border-softblue-200 bg-surface text-navy-900 hover:border-teal-600'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className={`inline-flex h-11 w-11 items-center justify-center rounded-xl ${
-                        isEmergency ? 'bg-red-50 text-red-700' : 'bg-navy-900 text-teal-400'
-                      }`}
-                    >
-                      {MODULE_ICONS[mod.id]}
-                    </span>
-                    <span className="rounded-full border border-softblue-200 bg-surface px-3 py-1 text-xs font-semibold text-navy-800">
-                      {mod.phaseStatus}
-                    </span>
-                  </div>
-                  <div className="mt-3">
-                    <p className="text-lg font-bold text-navy-900">{mod.title}</p>
-                    <p className="mt-1 text-sm text-navy-700">{mod.description}</p>
-                    <p className="mt-2 text-xs font-bold text-teal-700">
-                      Say: “{mod.sampleVoiceCommand}”
-                    </p>
-                  </div>
+                  {MODULE_ICONS[mod.id]}
+                  <span>{mod.title}</span>
                 </button>
               );
             })}
-          </div>
-        </section>
-
-        {/* Overview Summary Cards: Recent Activities & Reminders */}
-        <section aria-label="Recent activities and reminders summary" className="grid gap-5 md:grid-cols-2">
-          <div className="rounded-2xl border border-softblue-200 bg-white p-6 shadow-sm space-y-3">
-            <h2 className="text-lg font-bold text-navy-900">Recent Voice Activities</h2>
-            {voiceSnapshot.logs.length === 0 ? (
-              <p className="text-sm text-navy-700">
-                No recent voice interactions recorded in this session yet.
-              </p>
-            ) : (
-              <ul className="space-y-2 text-sm text-navy-800">
-                {voiceSnapshot.logs.slice(-4).reverse().map((item) => (
-                  <li
-                    key={item.id}
-                    className="flex items-start justify-between gap-3 rounded-xl border border-softblue-200 bg-surface px-3.5 py-2"
-                  >
-                    <span className="line-clamp-2">{item.text}</span>
-                    <span className="shrink-0 text-xs font-semibold text-teal-700">
-                      {item.timestamp}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <div className="rounded-2xl border border-softblue-200 bg-white p-6 shadow-sm space-y-3">
-            <h2 className="text-lg font-bold text-navy-900">Upcoming Medicine Reminders</h2>
-            {dashSnapshot.reminders.length === 0 ? (
-              <p className="text-sm text-navy-700">
-                No medicine reminders scheduled yet. Say “Remind me to take my medicine at 9 AM”.
-              </p>
-            ) : (
-              <ul className="space-y-2 text-sm text-navy-800">
-                {dashSnapshot.reminders.slice(0, 4).map((rem) => (
-                  <li
-                    key={rem.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-softblue-200 bg-surface px-3.5 py-2"
-                  >
-                    <span className="font-bold text-navy-900">{rem.medicine_name}</span>
-                    <span className="text-xs font-semibold text-teal-700">
-                      {rem.reminder_time} · {rem.frequency}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
           </div>
         </section>
 
