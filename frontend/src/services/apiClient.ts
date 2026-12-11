@@ -1,4 +1,10 @@
 import type { EmergencyContact, UserProfile } from '../types/auth';
+import type {
+  ObjectDetectionResponse,
+  ObstacleDetectionResponse,
+  OcrResponse,
+  VisionCapabilitiesResponse,
+} from '../types/vision';
 
 const DEFAULT_API_BASE = '/api/v1';
 
@@ -175,4 +181,38 @@ export async function addEmergencyContact(
     throw new Error(await parseErrorDetail(response, `Failed to save emergency contact (${response.status})`));
   }
   return response.json() as Promise<UserProfile>;
+}
+
+export async function fetchVisionCapabilities(): Promise<VisionCapabilitiesResponse> {
+  const response = await fetch(`${getApiBaseUrl()}/vision/capabilities`);
+  if (!response.ok) {
+    throw new Error(`Vision capabilities failed (${response.status})`);
+  }
+  return response.json() as Promise<VisionCapabilitiesResponse>;
+}
+
+async function postVisionImage<T>(endpoint: string, imageBlob: Blob): Promise<T> {
+  const formData = new FormData();
+  formData.append('image', imageBlob, 'frame.jpg');
+
+  const response = await fetch(`${getApiBaseUrl()}${endpoint}`, {
+    method: 'POST',
+    body: formData,
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, `Vision request failed (${response.status})`));
+  }
+  return response.json() as Promise<T>;
+}
+
+export function detectObjectsInImage(imageBlob: Blob): Promise<ObjectDetectionResponse> {
+  return postVisionImage<ObjectDetectionResponse>('/vision/detect-objects', imageBlob);
+}
+
+export function detectObstaclesInImage(imageBlob: Blob): Promise<ObstacleDetectionResponse> {
+  return postVisionImage<ObstacleDetectionResponse>('/vision/detect-obstacles', imageBlob);
+}
+
+export function extractTextFromImage(imageBlob: Blob): Promise<OcrResponse> {
+  return postVisionImage<OcrResponse>('/vision/ocr', imageBlob);
 }

@@ -40,21 +40,21 @@ export const DASHBOARD_MODULES: DashboardModuleDescriptor[] = [
     title: 'Object Detection',
     description: 'Identify surrounding objects and their relative direction.',
     sampleVoiceCommand: 'Identify objects around me',
-    phaseStatus: 'Phase 4',
+    phaseStatus: 'Active',
   },
   {
     id: 'obstacle_detection',
     title: 'Obstacle Detection',
     description: 'Detect nearby path obstacles and receive audio alerts.',
     sampleVoiceCommand: 'Check for obstacles',
-    phaseStatus: 'Phase 4',
+    phaseStatus: 'Active',
   },
   {
     id: 'read_text',
     title: 'Read Text',
     description: 'Read documents, labels, and signboards aloud.',
     sampleVoiceCommand: 'Read text',
-    phaseStatus: 'Phase 4',
+    phaseStatus: 'Active',
   },
   {
     id: 'medicine_assistance',
@@ -124,6 +124,7 @@ export interface DashboardConversationSnapshot {
   userProfile: UserProfile;
   profileSubStep: ProfileSubStep;
   statusNote: string | null;
+  visionCaptureCounter: number;
 }
 
 type DashboardListener = (snapshot: DashboardConversationSnapshot) => void;
@@ -158,6 +159,7 @@ export class DashboardConversationController {
   private pendingContactName = '';
   private pendingContactPhone = '';
   private statusNote: string | null = null;
+  private visionCaptureCounter = 0;
 
   constructor(engine: VoiceEngine, options: DashboardControllerOptions) {
     this.engine = engine;
@@ -200,6 +202,7 @@ export class DashboardConversationController {
       userProfile: this.userProfile,
       profileSubStep: this.profileSubStep,
       statusNote: this.statusNote,
+      visionCaptureCounter: this.visionCaptureCounter,
     };
   }
 
@@ -249,10 +252,27 @@ export class DashboardConversationController {
     const descriptor = DASHBOARD_MODULES.find((m) => m.id === moduleId);
     const label = descriptor?.title ?? moduleId;
     this.memory.last_module = moduleId;
+
+    if (
+      moduleId === 'object_detection' ||
+      moduleId === 'obstacle_detection' ||
+      moduleId === 'read_text'
+    ) {
+      this.statusNote = `${label} active. Start camera or upload an image, then say "Scan".`;
+      await this.speakPromptAndListen(
+        `${label} opened. Start the camera or upload an image, then say Scan when ready.`,
+      );
+      return;
+    }
+
     this.statusNote = `${label} selected. Ready for ${descriptor?.phaseStatus ?? 'upcoming'} execution.`;
     await this.speakPromptAndListen(
       `${label} opened. Full execution for ${label} will be connected in ${descriptor?.phaseStatus ?? 'the next phase'}. What would you like to do next?`,
     );
+  }
+
+  public async announceVisionResult(text: string): Promise<void> {
+    await this.speakPromptAndListen(text);
   }
 
   public async handleUserInput(raw: string): Promise<void> {
@@ -264,6 +284,18 @@ export class DashboardConversationController {
 
     if (this.profileSubStep !== 'none') {
       await this.handleProfileSubStep(trimmed);
+      return;
+    }
+
+    if (
+      (this.activeModule === 'object_detection' ||
+        this.activeModule === 'obstacle_detection' ||
+        this.activeModule === 'read_text') &&
+      /\b(scan|capture|take photo|check now|read now|analyze|look)\b/i.test(trimmed)
+    ) {
+      this.visionCaptureCounter += 1;
+      this.statusNote = 'Capturing and analyzing visual frame...';
+      this.emit();
       return;
     }
 
@@ -329,6 +361,9 @@ export class DashboardConversationController {
       case 'object_detection':
       case 'obstacle_detection':
       case 'read_text':
+        await this.selectModule(result.intent);
+        return;
+
       case 'medicine_assistance':
       case 'prescription_reader':
       case 'healthcare_assistance':

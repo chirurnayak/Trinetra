@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     firebase_project_id: str = ""
     firebase_credentials_path: str = ""
     google_cloud_vision_api_key: str = ""
+    yolo_model_path: str = "yolov8n.pt"
+    yolo_confidence_threshold: float = 0.35
     google_maps_api_key: str = ""
     fcm_server_key: str = ""
 
@@ -51,6 +53,11 @@ class Settings(BaseSettings):
     def gemini_configured(self) -> bool:
         """Return True if Gemini API key is provided."""
         return bool(self.gemini_api_key.strip())
+
+    @property
+    def cloud_vision_configured(self) -> bool:
+        """Return True if Google Cloud Vision API key is provided."""
+        return bool(self.google_cloud_vision_api_key.strip())
 
 
 @lru_cache

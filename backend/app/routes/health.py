@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends
 
+from app.ai.yolo_detector import is_yolo_runtime_available
 from app.authentication.firebase_auth import is_firebase_admin_configured
 from app.config import Settings, get_settings
 
@@ -22,5 +23,7 @@ async def health_check(settings: Settings = Depends(get_settings)) -> dict:
             "elevenlabs_tts": settings.elevenlabs_configured,
             "gemini_ai": settings.gemini_configured,
             "firebase": is_firebase_admin_configured(settings),
+            "yolo_vision": is_yolo_runtime_available(),
+            "cloud_vision_ocr": settings.cloud_vision_configured,
         },
     }

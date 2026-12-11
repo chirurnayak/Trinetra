@@ -26,6 +26,7 @@ import {
   type DashboardConversationSnapshot,
   type DashboardModuleId,
 } from '../modules/voice';
+import { SmartVisionPanel, type SmartVisionMode } from '../modules/vision';
 import { fetchBackendHealth, type BackendHealthResponse } from '../services/apiClient';
 
 const MODULE_ICONS: Record<DashboardModuleId, React.ReactNode> = {
@@ -260,6 +261,16 @@ export const DashboardPage: React.FC = () => {
             </div>
           )}
         </section>
+
+        {(activeModule === 'object_detection' ||
+          activeModule === 'obstacle_detection' ||
+          activeModule === 'read_text') && (
+          <SmartVisionPanel
+            mode={activeModule as SmartVisionMode}
+            externalCaptureTrigger={dashSnapshot.visionCaptureCounter}
+            onSpeakResult={(text) => dashboardController.announceVisionResult(text)}
+          />
+        )}
 
         {/* Accessible 12-Intent Module Grid (supplementing voice control) */}
         <section aria-label="Assistive feature modules" className="space-y-4">
