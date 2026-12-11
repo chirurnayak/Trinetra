@@ -1,0 +1,293 @@
+import { requestIntentParse, type ConversationTurnPayload } from '../../services/apiClient';
+import type { IntentResult, TrinetraIntent } from '../../types/voice';
+
+const ALLOWED_INTENTS = new Set<TrinetraIntent>([
+  'new_user',
+  'existing_user',
+  'confirm_yes',
+  'confirm_no',
+  'repeat',
+  'help',
+  'cancel',
+  'object_detection',
+  'obstacle_detection',
+  'read_text',
+  'medicine_assistance',
+  'prescription_reader',
+  'medicine_reminders',
+  'healthcare_assistance',
+  'emergency',
+  'navigation',
+  'bus_booking',
+  'my_profile',
+  'exit',
+  'unknown',
+]);
+
+interface LocalRule {
+  intent: TrinetraIntent;
+  patterns: RegExp[];
+  confidence: number;
+  needsConfirmation: boolean;
+}
+
+const LOCAL_RULES: LocalRule[] = [
+  {
+    intent: 'emergency',
+    patterns: [/\bemergency\b(?!\s+contact)/i, /\bsos\b/i, /\bhelp me\b/i, /\burgent\b/i, /\bdanger\b/i],
+    confidence: 0.96,
+    needsConfirmation: true,
+  },
+  {
+    intent: 'confirm_yes',
+    patterns: [/^(yes|yeah|yep|yup|correct|confirm|affirmative|sure|ok|okay|right)\b/i, /\bthat is correct\b/i, /\byes please\b/i],
+    confidence: 0.95,
+    needsConfirmation: false,
+  },
+  {
+    intent: 'confirm_no',
+    patterns: [/^(no|nope|nah|wrong|incorrect|negative|not right)\b/i, /\btry again\b/i],
+    confidence: 0.95,
+    needsConfirmation: false,
+  },
+  {
+    intent: 'new_user',
+    patterns: [/\bnew user\b/i, /\bregister\b/i, /\bsign up\b/i, /\bcreate account\b/i, /\bi am new\b/i, /^new$/i],
+    confidence: 0.94,
+    needsConfirmation: false,
+  },
+  {
+    intent: 'existing_user',
+    patterns: [/\bexisting user\b/i, /\blog\s?in\b/i, /\bsign in\b/i, /\balready registered\b/i, /\breturning\b/i, /^existing$/i],
+    confidence: 0.94,
+    needsConfirmation: false,
+  },
+  {
+    intent: 'repeat',
+    patterns: [/\brepeat\b/i, /\bsay that again\b/i, /\bpardon\b/i, /\bwhat did you say\b/i],
+    confidence: 0.92,
+    needsConfirmation: false,
+  },
+  {
+    intent: 'help',
+    patterns: [/\bhelp\b/i, /\bwhat can i say\b/i, /\boptions\b/i, /\bcommands\b/i, /\bmenu\b/i],
+    confidence: 0.9,
+    needsConfirmation: false,
+  },
+  {
+    intent: 'cancel',
+    patterns: [/\bcancel\b/i, /\bstop\b/i, /\bnever mind\b/i, /\bgo back\b/i],
+    confidence: 0.9,
+    needsConfirmation: false,
+  },
+  {
+    intent: 'object_detection',
+    patterns: [/\bobject detection\b/i, /\bidentify objects?\b/i, /\bwhat is around\b/i, /\bwhat is in front\b/i],
+    confidence: 0.92,
+    needsConfirmation: false,
+  },
+  {
+    intent: 'obstacle_detection',
+    patterns: [/\bobstacles?\b/i, /\bpath clear\b/i, /\banything blocking\b/i, /\bwalk safely\b/i],
+    confidence: 0.92,
+    needsConfirmation: false,
+  },
+  {
+    intent: 'read_text',
+    patterns: [/\bread text\b/i, /\bread document\b/i, /\bread sign\b/i, /\bocr\b/i, /\bread this\b/i, /\bsignboard\b/i],
+    confidence: 0.92,
+    needsConfirmation: false,
+  },
+  {
+    intent: 'prescription_reader',
+    patterns: [/\bprescription\b/i, /\bread prescription\b/i],
+    confidence: 0.93,
+    needsConfirmation: false,
+  },
+  {
+    intent: 'medicine_reminders',
+    patterns: [/\breminder\b/i, /\bremind me\b/i, /\bmedicine schedule\b/i, /\bshow reminders\b/i, /\bdelete a reminder\b/i],
+    confidence: 0.92,
+    needsConfirmation: false,
+  },
+  {
+    intent: 'medicine_assistance',
+    patterns: [/\bmedicine\b/i, /\btablet\b/i, /\bpill\b/i, /\bpackaging\b/i],
+    confidence: 0.89,
+    needsConfirmation: false,
+  },
+  {
+    intent: 'navigation',
+    patterns: [
+      /\bnavigate\b/i,
+      /\bnavigation\b/i,
+      /\bdirections\b/i,
+      /\btake me (?:to|there)\b/i,
+      /\broute to\b/i,
+      /\bgo (?:to|there)\b/i,
+    ],
+    confidence: 0.92,
+    needsConfirmation: false,
+  },
+  {
+    intent: 'healthcare_assistance',
+    patterns: [/\bhealthcare\b/i, /\bhospital\b/i, /\bclinic\b/i, /\bdoctor\b/i, /\bappointment\b/i],
+    confidence: 0.9,
+    needsConfirmation: false,
+  },
+  {
+    intent: 'bus_booking',
+    patterns: [/\bbus\b/i, /\bbook a bus\b/i, /\bticket\b/i, /\bbus booking\b/i],
+    confidence: 0.92,
+    needsConfirmation: false,
+  },
+  {
+    intent: 'my_profile',
+    patterns: [/\bprofile\b/i, /\bmy account\b/i, /\bemergency contact\b/i, /\bsettings\b/i, /\bpreferences\b/i],
+    confidence: 0.91,
+    needsConfirmation: false,
+  },
+  {
+    intent: 'exit',
+    patterns: [/\bexit\b/i, /\bquit\b/i, /\blog\s?out\b/i, /\bsign\s?out\b/i, /\bgoodbye\b/i],
+    confidence: 0.9,
+    needsConfirmation: true,
+  },
+];
+
+function extractLocalEntities(
+  intent: TrinetraIntent,
+  normalizedText: string,
+  memory?: Record<string, string>,
+): Record<string, string> {
+  const entities: Record<string, string> = {};
+
+  if (intent === 'navigation') {
+    const match = normalizedText.match(/(?:navigate to|take me to|directions to|route to|go to)\s+(.+)/i);
+    if (match?.[1]) {
+      const dest = match[1].replace(/[.?!]+$/g, '').trim();
+      if (/^(there|that place)$/i.test(dest) && memory?.last_facility) {
+        entities.destination = memory.last_facility;
+      } else {
+        entities.destination = dest;
+      }
+    } else if (/\b(?:take me|go|navigate)\s+(?:there|that place)\b/i.test(normalizedText) && memory?.last_facility) {
+      entities.destination = memory.last_facility;
+    } else if (memory?.destination) {
+      entities.destination = memory.destination;
+    }
+  } else if (intent === 'bus_booking') {
+    const routeMatch = normalizedText.match(/\bfrom\s+([a-z0-9\s]+?)\s+to\s+([a-z0-9\s]+)/i);
+    if (routeMatch?.[1] && routeMatch?.[2]) {
+      entities.source = routeMatch[1].replace(/[.?!]+$/g, '').trim();
+      entities.destination = routeMatch[2].replace(/[.?!]+$/g, '').trim();
+    } else {
+      if (memory?.bus_source) entities.source = memory.bus_source;
+      if (memory?.bus_destination) entities.destination = memory.bus_destination;
+    }
+  } else if (intent === 'medicine_reminders') {
+    const timeMatch = normalizedText.match(/\bat\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)/i);
+    if (timeMatch?.[1]) {
+      entities.reminder_time = timeMatch[1].trim().toUpperCase();
+    }
+    const medMatch = normalizedText.match(/\btake\s+(?:my\s+)?([a-z0-9\s]+?)(?:\s+at\b|$)/i);
+    if (medMatch?.[1]) {
+      const medName = medMatch[1].trim();
+      if (medName && !/^(medicine|my medicine)$/i.test(medName)) {
+        entities.medicine_name = medName;
+      }
+    }
+  } else if (intent === 'my_profile') {
+    if (/\badd\b.*\bemergency contact\b|\bupdate\b.*\bemergency contact\b/i.test(normalizedText)) {
+      entities.profile_action = 'add_emergency_contact';
+    } else if (/\bread\b|\bshow\b|\bview\b/i.test(normalizedText)) {
+      entities.profile_action = 'read_profile';
+    }
+  }
+
+  return entities;
+}
+
+export function recognizeIntentLocally(
+  transcript: string,
+  expectedType?: string,
+  memory?: Record<string, string>,
+): IntentResult {
+  const normalizedText = transcript.replace(/\s+/g, ' ').trim();
+
+  if (expectedType === 'yes_no') {
+    for (const intentName of ['confirm_yes', 'confirm_no', 'repeat', 'cancel'] as TrinetraIntent[]) {
+      const rule = LOCAL_RULES.find((r) => r.intent === intentName);
+      if (rule && rule.patterns.some((p) => p.test(normalizedText))) {
+        return {
+          intent: rule.intent,
+          confidence: rule.confidence,
+          entities: {},
+          source: 'local_fallback',
+          needsConfirmation: rule.needsConfirmation,
+          normalizedText,
+        };
+      }
+    }
+  }
+
+  for (const rule of LOCAL_RULES) {
+    if (rule.patterns.some((pattern) => pattern.test(normalizedText))) {
+      return {
+        intent: rule.intent,
+        confidence: rule.confidence,
+        entities: extractLocalEntities(rule.intent, normalizedText, memory),
+        source: 'local_fallback',
+        needsConfirmation: rule.needsConfirmation,
+        normalizedText,
+      };
+    }
+  }
+
+  return {
+    intent: 'unknown',
+    confidence: 0.25,
+    entities: {},
+    source: 'local_fallback',
+    needsConfirmation: false,
+    normalizedText,
+  };
+}
+
+export async function recognizeIntent(params: {
+  transcript: string;
+  context?: string;
+  expectedType?: string;
+  history?: ConversationTurnPayload[];
+  memory?: Record<string, string>;
+  useBackend?: boolean;
+}): Promise<IntentResult> {
+  const local = recognizeIntentLocally(params.transcript, params.expectedType, params.memory);
+
+  if ((local.intent !== 'unknown' && local.confidence >= 0.92) || params.useBackend === false) {
+    return local;
+  }
+
+  try {
+    const remote = await requestIntentParse({
+      transcript: params.transcript,
+      context: params.context,
+      expectedType: params.expectedType,
+      history: params.history,
+      memory: params.memory,
+    });
+    const intent = ALLOWED_INTENTS.has(remote.intent as TrinetraIntent)
+      ? (remote.intent as TrinetraIntent)
+      : 'unknown';
+    return {
+      intent,
+      confidence: remote.confidence,
+      entities: remote.entities ?? {},
+      source: remote.source,
+      needsConfirmation: remote.needs_confirmation,
+      normalizedText: remote.normalized_text || local.normalizedText,
+    };
+  } catch {
+    return local;
+  }
+}

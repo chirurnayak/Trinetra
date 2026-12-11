@@ -1,0 +1,316 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import {
+  AlertTriangle,
+  Bus,
+  Camera,
+  FileText,
+  HeartPulse,
+  HelpCircle,
+  Navigation,
+  Pill,
+  ShieldAlert,
+  Sparkles,
+  User,
+} from 'lucide-react';
+import { AccessibleCommandBar } from '../components/AccessibleCommandBar';
+import { AppHeader } from '../components/AppHeader';
+import { VoiceLogPanel } from '../components/VoiceLogPanel';
+import { VoiceStatusPanel } from '../components/VoiceStatusPanel';
+import { useAuth } from '../context/AuthContext';
+import { useVoiceContext } from '../context/VoiceContext';
+import { useVoiceEngine } from '../hooks/useVoiceEngine';
+import {
+  DASHBOARD_MODULES,
+  DashboardConversationController,
+  type DashboardConversationSnapshot,
+  type DashboardModuleId,
+} from '../modules/voice';
+import { fetchBackendHealth, type BackendHealthResponse } from '../services/apiClient';
+
+const MODULE_ICONS: Record<DashboardModuleId, React.ReactNode> = {
+  home: <Sparkles className="h-6 w-6" aria-hidden="true" />,
+  object_detection: <Camera className="h-6 w-6" aria-hidden="true" />,
+  obstacle_detection: <ShieldAlert className="h-6 w-6" aria-hidden="true" />,
+  read_text: <FileText className="h-6 w-6" aria-hidden="true" />,
+  medicine_assistance: <Pill className="h-6 w-6" aria-hidden="true" />,
+  prescription_reader: <FileText className="h-6 w-6" aria-hidden="true" />,
+  medicine_reminders: <Pill className="h-6 w-6" aria-hidden="true" />,
+  healthcare_assistance: <HeartPulse className="h-6 w-6" aria-hidden="true" />,
+  emergency: <AlertTriangle className="h-6 w-6" aria-hidden="true" />,
+  navigation: <Navigation className="h-6 w-6" aria-hidden="true" />,
+  bus_booking: <Bus className="h-6 w-6" aria-hidden="true" />,
+  my_profile: <User className="h-6 w-6" aria-hidden="true" />,
+};
+
+export const DashboardPage: React.FC = () => {
+  const { moduleSlug } = useParams<{ moduleSlug?: string }>();
+  const navigate = useNavigate();
+  const { engine } = useVoiceContext();
+  const {
+    snapshot: voiceSnapshot,
+    startVoiceSession,
+    listenNow,
+    interruptSpeech,
+    stopListening,
+    submitTextCommand,
+    repeatLastPrompt,
+    requestMicAccess,
+    clearLogs,
+  } = useVoiceEngine();
+
+  const { controller: authController, authSnapshot } = useAuth();
+  const userProfile = authSnapshot.userProfile;
+
+  const [backendHealth, setBackendHealth] = useState<BackendHealthResponse | null>(null);
+  const [backendError, setBackendError] = useState<string | null>(null);
+  const greetedRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchBackendHealth()
+      .then((h) => {
+        if (active) {
+          setBackendHealth(h);
+          setBackendError(null);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setBackendHealth(null);
+          setBackendError('Backend API unreachable. Start FastAPI on port 8000.');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const dashboardController = useMemo(() => {
+    if (!userProfile) return null;
+    return new DashboardConversationController(engine, {
+      userProfile,
+      getIdToken: () => authController.getIdToken(),
+      onProfileUpdated: (updated) => authController.updateUserProfile(updated),
+      onSignOut: async () => {
+        await authController.signOut();
+        navigate('/', { replace: true });
+      },
+      onNavigateModule: (modId) => {
+        navigate(modId === 'home' ? '/dashboard' : `/dashboard/${modId}`, {
+          replace: false,
+        });
+      },
+    });
+  }, [engine, userProfile?.user_id, authController, navigate]);
+
+  const [dashSnapshot, setDashSnapshot] = useState<DashboardConversationSnapshot | null>(() =>
+    dashboardController?.getSnapshot() ?? null,
+  );
+
+  useEffect(() => {
+    if (!dashboardController) return;
+    dashboardController.bindToVoiceEngine();
+    const unsub = dashboardController.subscribe(setDashSnapshot);
+
+    if (!greetedRef.current) {
+      greetedRef.current = true;
+      const reason = authSnapshot.authTransitionReason ?? 'logged_in';
+      void dashboardController.greetAfterAuth(reason);
+    }
+
+    return () => {
+      unsub();
+    };
+  }, [dashboardController, authSnapshot.authTransitionReason]);
+
+  if (!userProfile || !dashboardController || !dashSnapshot) {
+    return null;
+  }
+
+  const activeModule = (moduleSlug as DashboardModuleId | undefined) ?? dashSnapshot.activeModule;
+  const activeDescriptor = DASHBOARD_MODULES.find((m) => m.id === activeModule);
+  const memoryEntries = Object.entries(dashSnapshot.memory);
+
+  return (
+    <div className="min-h-screen bg-navy-950 text-white">
+      <a
+        href="#dashboard-main"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:rounded-lg focus:bg-teal-600 focus:px-4 focus:py-3 focus:text-white focus:font-bold"
+      >
+        Skip to dashboard content
+      </a>
+
+      <AppHeader
+        backendHealth={backendHealth}
+        backendError={backendError}
+        userName={userProfile.full_name}
+        onSignOut={() => void dashboardController.handleUserInput('Exit')}
+      />
+
+      <main id="dashboard-main" className="mx-auto max-w-5xl space-y-6 px-5 py-8">
+        <VoiceStatusPanel
+          state={voiceSnapshot.state}
+          micPermission={voiceSnapshot.micPermission}
+          interimTranscript={voiceSnapshot.interimTranscript}
+          lastSpokenText={voiceSnapshot.lastSpokenText}
+          errorMessage={voiceSnapshot.errorMessage}
+          pendingConfirmation={voiceSnapshot.pendingConfirmation}
+          activeTtsMode={voiceSnapshot.activeTtsMode}
+        />
+
+        <AccessibleCommandBar
+          state={voiceSnapshot.state}
+          audioUnlocked={voiceSnapshot.audioUnlocked}
+          micPermission={voiceSnapshot.micPermission}
+          speechRecognitionSupported={voiceSnapshot.capabilities.speechRecognitionSupported}
+          quickPhrases={[
+            'Object detection',
+            'Read text',
+            'My profile',
+            'Navigation',
+            'Bus booking',
+            'Help',
+          ]}
+          onStartSession={() => void startVoiceSession()}
+          onListenNow={() => void listenNow()}
+          onStopListening={stopListening}
+          onInterruptSpeech={interruptSpeech}
+          onRepeatPrompt={() => void repeatLastPrompt()}
+          onRequestMic={() => void requestMicAccess()}
+          onSubmitText={(text) => void submitTextCommand(text)}
+        />
+
+        {/* Active Module & Remembered Context */}
+        <section
+          aria-label="Active voice context"
+          className="rounded-2xl border-2 border-navy-700 bg-navy-900 p-6 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-bold uppercase tracking-wider text-teal-400">
+                Phase 3 · Voice-Controlled Main Dashboard
+              </p>
+              <h2 className="text-2xl font-bold text-white mt-1">
+                {activeDescriptor ? activeDescriptor.title : 'What would you like to do today?'}
+              </h2>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {activeModule !== 'home' && (
+                <button
+                  type="button"
+                  onClick={() => void dashboardController.selectModule('home')}
+                  className="min-h-[44px] rounded-xl border border-softblue-300/40 bg-navy-950 px-4 py-2 text-sm font-semibold text-white hover:border-teal-400"
+                >
+                  All Features
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void submitTextCommand('Help')}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-navy-700 bg-navy-950 px-4 py-2 text-sm font-semibold text-softblue-100 hover:border-teal-400"
+              >
+                <HelpCircle className="h-4 w-4" aria-hidden="true" />
+                Hear All Commands
+              </button>
+            </div>
+          </div>
+
+          {dashSnapshot.statusNote && (
+            <p className="rounded-xl border border-teal-500/50 bg-navy-950 px-4 py-3 text-base text-teal-300">
+              {dashSnapshot.statusNote}
+            </p>
+          )}
+
+          {memoryEntries.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-semibold text-softblue-200">
+                Remembered Context:
+              </span>
+              {memoryEntries.map(([key, value]) => (
+                <span
+                  key={key}
+                  className="rounded-full border border-teal-500/50 bg-navy-950 px-3 py-1 text-sm text-white"
+                >
+                  <strong className="text-teal-400">{key.replace(/_/g, ' ')}:</strong> {value}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {activeModule === 'my_profile' && (
+            <div className="rounded-xl border border-teal-500/50 bg-navy-950 p-5 space-y-2">
+              <h3 className="text-lg font-bold text-white">Verified Profile</h3>
+              <p className="text-base text-softblue-100">
+                Name: <strong className="text-white">{dashSnapshot.userProfile.full_name}</strong>
+              </p>
+              <p className="text-base text-softblue-100">
+                Verified Mobile:{' '}
+                <strong className="text-white">{dashSnapshot.userProfile.phone_number}</strong>
+              </p>
+              <p className="text-base text-softblue-100">
+                Emergency Contacts:{' '}
+                {dashSnapshot.userProfile.emergency_contacts.length > 0
+                  ? dashSnapshot.userProfile.emergency_contacts
+                      .map((c) => `${c.name} (${c.phone_number})`)
+                      .join(', ')
+                  : 'None saved yet — say "Add emergency contact" to add one.'}
+              </p>
+            </div>
+          )}
+        </section>
+
+        {/* Accessible 12-Intent Module Grid (supplementing voice control) */}
+        <section aria-label="Assistive feature modules" className="space-y-4">
+          <h2 className="text-xl font-bold text-white">
+            Voice Commands &amp; Modules (No Visual Navigation Required)
+          </h2>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {DASHBOARD_MODULES.map((mod) => {
+              const isSelected = activeModule === mod.id;
+              const isEmergency = mod.id === 'emergency';
+              return (
+                <button
+                  key={mod.id}
+                  type="button"
+                  onClick={() => void dashboardController.selectModule(mod.id)}
+                  aria-pressed={isSelected}
+                  className={`flex min-h-[136px] flex-col justify-between rounded-2xl border-2 p-5 text-left transition-colors ${
+                    isSelected
+                      ? 'border-teal-400 bg-navy-800'
+                      : isEmergency
+                        ? 'border-red-400/60 bg-navy-900 hover:border-red-300'
+                        : 'border-navy-700 bg-navy-900 hover:border-teal-400'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`inline-flex h-11 w-11 items-center justify-center rounded-xl ${
+                        isEmergency ? 'bg-red-950 text-red-200' : 'bg-navy-950 text-teal-400'
+                      }`}
+                    >
+                      {MODULE_ICONS[mod.id]}
+                    </span>
+                    <span className="rounded-full border border-navy-700 bg-navy-950 px-3 py-1 text-xs font-semibold text-softblue-200">
+                      {mod.phaseStatus}
+                    </span>
+                  </div>
+                  <div className="mt-3">
+                    <p className="text-lg font-bold text-white">{mod.title}</p>
+                    <p className="mt-1 text-sm text-softblue-200">{mod.description}</p>
+                    <p className="mt-2 text-xs font-semibold text-teal-400">
+                      Say: “{mod.sampleVoiceCommand}”
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        <VoiceLogPanel logs={voiceSnapshot.logs} onClear={clearLogs} />
+      </main>
+    </div>
+  );
+};
