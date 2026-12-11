@@ -26,8 +26,19 @@ import {
   type DashboardConversationSnapshot,
   type DashboardModuleId,
 } from '../modules/voice';
+import {
+  HealthcareAppointmentsPanel,
+  MedicineAndPrescriptionPanel,
+  type MedicineVisionMode,
+} from '../modules/healthcare';
+import { EmergencySosPanel } from '../modules/emergency';
+import { MedicineRemindersPanel, ReminderScheduler } from '../modules/reminders';
 import { SmartVisionPanel, type SmartVisionMode } from '../modules/vision';
-import { fetchBackendHealth, type BackendHealthResponse } from '../services/apiClient';
+import {
+  fetchBackendHealth,
+  listMedicineReminders,
+  type BackendHealthResponse,
+} from '../services/apiClient';
 
 const MODULE_ICONS: Record<DashboardModuleId, React.ReactNode> = {
   home: <Sparkles className="h-6 w-6" aria-hidden="true" />,
@@ -120,10 +131,43 @@ export const DashboardPage: React.FC = () => {
       void dashboardController.greetAfterAuth(reason);
     }
 
+    const token = authController.getIdToken();
+    if (token) {
+      listMedicineReminders(token)
+        .then((items) => dashboardController.setReminders(items))
+        .catch(() => {
+          // Ignore if Firestore credentials are not yet configured
+        });
+    }
+
     return () => {
       unsub();
+      dashboardController.dispose();
     };
-  }, [dashboardController, authSnapshot.authTransitionReason]);
+  }, [dashboardController, authSnapshot.authTransitionReason, authController]);
+
+  // Foreground medicine reminder scheduler
+  const schedulerRef = useRef<ReminderScheduler | null>(null);
+  useEffect(() => {
+    if (!dashboardController) return;
+    const scheduler = new ReminderScheduler((dueReminder) => {
+      void dashboardController.announceVisionResult(
+        `Medicine reminder: it is time to take ${dueReminder.medicine_name}.`,
+      );
+    });
+    schedulerRef.current = scheduler;
+    scheduler.start(30000);
+    return () => {
+      scheduler.stop();
+      schedulerRef.current = null;
+    };
+  }, [dashboardController]);
+
+  useEffect(() => {
+    if (schedulerRef.current && dashSnapshot) {
+      schedulerRef.current.setReminders(dashSnapshot.reminders);
+    }
+  }, [dashSnapshot?.reminders]);
 
   if (!userProfile || !dashboardController || !dashSnapshot) {
     return null;
@@ -269,6 +313,47 @@ export const DashboardPage: React.FC = () => {
             mode={activeModule as SmartVisionMode}
             externalCaptureTrigger={dashSnapshot.visionCaptureCounter}
             onSpeakResult={(text) => dashboardController.announceVisionResult(text)}
+          />
+        )}
+
+        {(activeModule === 'medicine_assistance' ||
+          activeModule === 'prescription_reader') && (
+          <MedicineAndPrescriptionPanel
+            mode={activeModule as MedicineVisionMode}
+            idToken={authController.getIdToken()}
+            externalCaptureTrigger={dashSnapshot.visionCaptureCounter}
+            onSpeakResult={(text) => dashboardController.announceVisionResult(text)}
+          />
+        )}
+
+        {activeModule === 'medicine_reminders' && (
+          <MedicineRemindersPanel
+            reminders={dashSnapshot.reminders}
+            onCreateReminder={(payload) => dashboardController.createReminderAndNotify(payload)}
+            onDeleteReminder={(id) => dashboardController.deleteReminderById(id)}
+            onSpeakStatus={(text) => dashboardController.announceVisionResult(text)}
+          />
+        )}
+
+        {activeModule === 'healthcare_assistance' && (
+          <HealthcareAppointmentsPanel
+            idToken={authController.getIdToken()}
+            onSpeakResult={(text) => dashboardController.announceVisionResult(text)}
+          />
+        )}
+
+        {activeModule === 'emergency' && (
+          <EmergencySosPanel
+            idToken={authController.getIdToken()}
+            emergencyContacts={dashSnapshot.userProfile.emergency_contacts}
+            countdownActive={dashSnapshot.emergencyCountdownActive}
+            countdownSeconds={dashSnapshot.emergencyCountdownSeconds}
+            activeAlert={dashSnapshot.activeEmergencyAlert}
+            onStartCountdown={() => dashboardController.startEmergencyCountdown('button')}
+            onCancelCountdown={() => dashboardController.cancelEmergencyCountdown(true)}
+            onSendNow={() => dashboardController.dispatchEmergencySosNow('button')}
+            onAlertUpdated={(rec) => dashboardController.setActiveEmergencyAlert(rec)}
+            onSpeakStatus={(text) => dashboardController.announceVisionResult(text)}
           />
         )}
 

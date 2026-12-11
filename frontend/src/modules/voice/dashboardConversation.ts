@@ -1,9 +1,17 @@
 import {
   addEmergencyContact,
+  createMedicineReminder,
+  deleteMedicineReminder,
+  listMedicineReminders,
+  triggerEmergencySos,
   type ConversationTurnPayload,
 } from '../../services/apiClient';
 import type { EmergencyContact, UserProfile } from '../../types/auth';
+import type { EmergencySosRecord } from '../../types/emergency';
+import type { MedicineReminder, ReminderFrequency } from '../../types/healthcare';
 import type { TrinetraIntent } from '../../types/voice';
+import { getCurrentGeoCoordinates } from '../emergency/geolocation';
+import { formatLocalDateYYYYMMDD } from '../reminders/reminderScheduler';
 import {
   formatPhoneDigitByDigit,
   normalizePhoneNumber,
@@ -61,42 +69,42 @@ export const DASHBOARD_MODULES: DashboardModuleDescriptor[] = [
     title: 'Medicine Assistance',
     description: 'Scan medicine packaging and compare against prescriptions.',
     sampleVoiceCommand: 'Medicine assistance',
-    phaseStatus: 'Phase 5',
+    phaseStatus: 'Active',
   },
   {
     id: 'prescription_reader',
     title: 'Prescription Reader',
     description: 'Read printed and handwritten prescriptions aloud safely.',
     sampleVoiceCommand: 'Read prescription',
-    phaseStatus: 'Phase 5',
+    phaseStatus: 'Active',
   },
   {
     id: 'medicine_reminders',
     title: 'Medicine Reminders',
     description: 'Schedule and manage spoken medication reminders.',
     sampleVoiceCommand: 'Remind me to take my medicine at 9 AM',
-    phaseStatus: 'Phase 5',
+    phaseStatus: 'Active',
   },
   {
     id: 'healthcare_assistance',
     title: 'Healthcare Assistance',
     description: 'Search hospitals/clinics and request appointments.',
     sampleVoiceCommand: 'Find nearest hospital',
-    phaseStatus: 'Phase 5',
+    phaseStatus: 'Active',
   },
   {
     id: 'emergency',
     title: 'Emergency',
-    description: 'Voice-confirmed SOS alert with GPS location sharing.',
+    description: 'Voice-confirmed SOS alert with live GPS tracking.',
     sampleVoiceCommand: 'Emergency',
-    phaseStatus: 'Phase 6',
+    phaseStatus: 'Active',
   },
   {
     id: 'navigation',
-    title: 'Navigation',
-    description: 'GPS-guided spoken route navigation to destinations.',
-    sampleVoiceCommand: 'Navigate to the nearest hospital',
-    phaseStatus: 'Phase 7',
+    title: 'GPS Status',
+    description: 'Live device GPS is dedicated to Emergency SOS response (Google Maps disabled).',
+    sampleVoiceCommand: 'Emergency',
+    phaseStatus: 'Emergency Only',
   },
   {
     id: 'bus_booking',
@@ -125,6 +133,10 @@ export interface DashboardConversationSnapshot {
   profileSubStep: ProfileSubStep;
   statusNote: string | null;
   visionCaptureCounter: number;
+  reminders: MedicineReminder[];
+  emergencyCountdownActive: boolean;
+  emergencyCountdownSeconds: number;
+  activeEmergencyAlert: EmergencySosRecord | null;
 }
 
 type DashboardListener = (snapshot: DashboardConversationSnapshot) => void;
@@ -160,6 +172,12 @@ export class DashboardConversationController {
   private pendingContactPhone = '';
   private statusNote: string | null = null;
   private visionCaptureCounter = 0;
+  private reminders: MedicineReminder[] = [];
+  private emergencyCountdownActive = false;
+  private emergencyCountdownSeconds = 5;
+  private emergencyTimerId: ReturnType<typeof setInterval> | null = null;
+  private emergencySource: 'voice' | 'button' = 'voice';
+  private activeEmergencyAlert: EmergencySosRecord | null = null;
 
   constructor(engine: VoiceEngine, options: DashboardControllerOptions) {
     this.engine = engine;
@@ -203,7 +221,128 @@ export class DashboardConversationController {
       profileSubStep: this.profileSubStep,
       statusNote: this.statusNote,
       visionCaptureCounter: this.visionCaptureCounter,
+      reminders: [...this.reminders],
+      emergencyCountdownActive: this.emergencyCountdownActive,
+      emergencyCountdownSeconds: this.emergencyCountdownSeconds,
+      activeEmergencyAlert: this.activeEmergencyAlert,
     };
+  }
+
+  public dispose(): void {
+    this.clearEmergencyTimer();
+    this.listeners.clear();
+  }
+
+  private clearEmergencyTimer(): void {
+    if (this.emergencyTimerId) {
+      clearInterval(this.emergencyTimerId);
+      this.emergencyTimerId = null;
+    }
+  }
+
+  public startEmergencyCountdown(source: 'voice' | 'button' = 'button'): void {
+    this.clearEmergencyTimer();
+    this.activeModule = 'emergency';
+    this.onNavigateModule?.('emergency');
+    this.emergencySource = source;
+    this.emergencyCountdownActive = true;
+    this.emergencyCountdownSeconds = 5;
+    this.statusNote = 'Emergency countdown active (5s). Say Cancel or press Cancel SOS to abort.';
+    this.emit();
+
+    this.emergencyTimerId = setInterval(() => {
+      this.emergencyCountdownSeconds -= 1;
+      if (this.emergencyCountdownSeconds <= 0) {
+        this.clearEmergencyTimer();
+        void this.dispatchEmergencySosNow(this.emergencySource);
+      } else {
+        this.emit();
+      }
+    }, 1000);
+  }
+
+  public cancelEmergencyCountdown(speakCancellation = true): void {
+    this.clearEmergencyTimer();
+    this.emergencyCountdownActive = false;
+    this.emergencyCountdownSeconds = 5;
+    this.statusNote = 'Emergency SOS countdown cancelled.';
+    this.emit();
+    if (speakCancellation) {
+      void this.speakPromptAndListen('Emergency alert cancelled. What would you like to do today?');
+    }
+  }
+
+  public setActiveEmergencyAlert(record: EmergencySosRecord): void {
+    this.activeEmergencyAlert = record;
+    this.emit();
+  }
+
+  public async dispatchEmergencySosNow(source: 'voice' | 'button' = 'voice'): Promise<void> {
+    this.clearEmergencyTimer();
+    this.emergencyCountdownActive = false;
+    this.statusNote = 'Obtaining GPS location and recording Emergency SOS...';
+    this.emit();
+
+    const idToken = this.getIdToken();
+    if (!idToken) {
+      const msg =
+        'Unable to verify your session token for SOS dispatch. Call emergency services at 112 immediately.';
+      this.statusNote = msg;
+      await this.speakPromptAndListen(msg);
+      return;
+    }
+
+    const coordinates = await getCurrentGeoCoordinates();
+    try {
+      const record = await triggerEmergencySos(idToken, {
+        coordinates,
+        trigger_source: source,
+      });
+      this.activeEmergencyAlert = record;
+      this.statusNote = record.delivery_confirmed
+        ? 'Emergency SOS delivered to contacts.'
+        : 'Emergency SOS recorded (automatic contact delivery unconfirmed).';
+      await this.speakPromptAndListen(record.spoken_result);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Emergency SOS request failed.';
+      const spoken = `${errMsg} Please call emergency services at 112 directly.`;
+      this.statusNote = spoken;
+      await this.speakPromptAndListen(spoken);
+    }
+  }
+
+  public setReminders(reminders: MedicineReminder[]): void {
+    this.reminders = [...reminders];
+    this.emit();
+  }
+
+  public async createReminderAndNotify(payload: {
+    medicine_name: string;
+    reminder_time: string;
+    frequency: ReminderFrequency;
+    start_date: string;
+    end_date?: string | null;
+  }): Promise<void> {
+    const idToken = this.getIdToken();
+    if (!idToken) {
+      await this.speakPromptAndListen('Please sign in again to save medicine reminders.');
+      return;
+    }
+    const created = await createMedicineReminder(idToken, payload);
+    this.reminders = [created, ...this.reminders];
+    this.statusNote = `Saved reminder for ${created.medicine_name} at ${created.reminder_time}.`;
+    await this.speakPromptAndListen(
+      `Reminder saved for ${created.medicine_name} at ${created.reminder_time}. What would you like to do next?`,
+    );
+  }
+
+  public async deleteReminderById(reminderId: string): Promise<void> {
+    const idToken = this.getIdToken();
+    if (!idToken) return;
+    await deleteMedicineReminder(idToken, reminderId);
+    this.reminders = this.reminders.filter((r) => r.id !== reminderId);
+    this.statusNote = 'Medicine reminder deleted.';
+    await this.speakPromptAndListen('Medicine reminder deleted. What would you like to do next?');
   }
 
   private recordTurn(role: 'user' | 'assistant', text: string): void {
@@ -256,11 +395,29 @@ export class DashboardConversationController {
     if (
       moduleId === 'object_detection' ||
       moduleId === 'obstacle_detection' ||
-      moduleId === 'read_text'
+      moduleId === 'read_text' ||
+      moduleId === 'medicine_assistance' ||
+      moduleId === 'prescription_reader'
     ) {
       this.statusNote = `${label} active. Start camera or upload an image, then say "Scan".`;
       await this.speakPromptAndListen(
         `${label} opened. Start the camera or upload an image, then say Scan when ready.`,
+      );
+      return;
+    }
+
+    if (moduleId === 'medicine_reminders') {
+      this.statusNote = 'Medicine Reminders active.';
+      await this.speakPromptAndListen(
+        'Medicine Reminders opened. Say Remind me to take my medicine at 9 AM, Show reminders, or Delete a reminder.',
+      );
+      return;
+    }
+
+    if (moduleId === 'healthcare_assistance') {
+      this.statusNote = 'Healthcare Assistance active.';
+      await this.speakPromptAndListen(
+        'Healthcare Assistance opened. You can search hospitals or clinics and submit an appointment request.',
       );
       return;
     }
@@ -282,6 +439,11 @@ export class DashboardConversationController {
     this.recordTurn('user', trimmed);
     this.statusNote = null;
 
+    if (this.emergencyCountdownActive && /\b(cancel|stop|abort|no)\b/i.test(trimmed)) {
+      this.cancelEmergencyCountdown(true);
+      return;
+    }
+
     if (this.profileSubStep !== 'none') {
       await this.handleProfileSubStep(trimmed);
       return;
@@ -290,7 +452,9 @@ export class DashboardConversationController {
     if (
       (this.activeModule === 'object_detection' ||
         this.activeModule === 'obstacle_detection' ||
-        this.activeModule === 'read_text') &&
+        this.activeModule === 'read_text' ||
+        this.activeModule === 'medicine_assistance' ||
+        this.activeModule === 'prescription_reader') &&
       /\b(scan|capture|take photo|check now|read now|analyze|look)\b/i.test(trimmed)
     ) {
       this.visionCaptureCounter += 1;
@@ -355,19 +519,16 @@ export class DashboardConversationController {
         return;
 
       case 'medicine_reminders':
-        await this.handleMedicineReminderIntent(result.entities);
+        await this.handleMedicineReminderIntent(result.entities, trimmed);
         return;
 
       case 'object_detection':
       case 'obstacle_detection':
       case 'read_text':
-        await this.selectModule(result.intent);
-        return;
-
       case 'medicine_assistance':
       case 'prescription_reader':
       case 'healthcare_assistance':
-        await this.handleModulePreviewIntent(result.intent);
+        await this.selectModule(result.intent);
         return;
 
       default:
@@ -420,8 +581,8 @@ export class DashboardConversationController {
       actionLabel: 'Emergency SOS Confirmation',
       isSecurityConfirmation: true,
       onConfirm: async () => {
-        this.statusNote = 'Emergency confirmation recorded. Live GPS/SOS dispatch activates in Phase 6.';
-        return 'Emergency assistance confirmed. Full GPS location and emergency contact dispatch will be activated in Phase 6. What would you like to do next?';
+        this.startEmergencyCountdown('voice');
+        return 'Emergency confirmed. Sending alert in 5 seconds. Say Cancel to abort.';
       },
       onCancel: async () => {
         this.activeModule = 'home';
@@ -557,26 +718,10 @@ export class DashboardConversationController {
 
     if (entities.destination) {
       this.memory.destination = entities.destination;
-      const prompt = `You want directions to ${entities.destination}. Is that correct? Please say Yes or No.`;
-      this.engine.setPendingConfirmation({
-        prompt,
-        actionLabel: `Confirm navigation destination: ${entities.destination}`,
-        isSecurityConfirmation: false,
-        onConfirm: async () => {
-          this.statusNote = `Navigation destination "${entities.destination}" saved in context for Phase 7 GPS routing.`;
-          return `Destination ${entities.destination} confirmed. Turn-by-turn GPS navigation will connect in Phase 7. What would you like to do next?`;
-        },
-        onCancel: async () => {
-          delete this.memory.destination;
-          return 'Navigation destination cleared. Where would you like to go?';
-        },
-      });
-      await this.speakPromptAndListen(prompt);
-      return;
     }
-
+    this.statusNote = 'Turn-by-turn Google Maps navigation is disabled. Live GPS is active for Emergency SOS.';
     await this.speakPromptAndListen(
-      'Navigation selected. Tell me your destination, such as Navigate to the nearest hospital. Live GPS routing activates in Phase 7.',
+      'Google Maps navigation is disabled. Live device GPS is dedicated to Emergency SOS response. Say Emergency if you need help, or choose another feature.',
     );
   }
 
@@ -612,25 +757,99 @@ export class DashboardConversationController {
     );
   }
 
-  private async handleMedicineReminderIntent(entities: Record<string, string>): Promise<void> {
+  private async handleMedicineReminderIntent(
+    entities: Record<string, string>,
+    rawTranscript = '',
+  ): Promise<void> {
     this.activeModule = 'medicine_reminders';
     this.memory.last_module = 'medicine_reminders';
     this.onNavigateModule?.('medicine_reminders');
 
+    const idToken = this.getIdToken();
+
+    if (/\bshow\b|\blist\b|\bmy reminders\b|\bread\b/i.test(rawTranscript)) {
+      if (idToken) {
+        try {
+          const list = await listMedicineReminders(idToken);
+          this.reminders = list;
+        } catch {
+          // Keep existing cached list if backend unreachable
+        }
+      }
+      if (this.reminders.length === 0) {
+        await this.speakPromptAndListen(
+          'You have no medicine reminders saved yet. Say Remind me to take my medicine at 9 AM to add one.',
+        );
+        return;
+      }
+      const summary = this.reminders
+        .slice(0, 4)
+        .map((r) => `${r.medicine_name} at ${r.reminder_time}`)
+        .join(', ');
+      await this.speakPromptAndListen(
+        `You have ${this.reminders.length} medicine reminders: ${summary}. What would you like to do next?`,
+      );
+      return;
+    }
+
+    if (/\bdelete\b|\bremove\b/i.test(rawTranscript)) {
+      if (this.reminders.length === 0) {
+        await this.speakPromptAndListen('There are no saved reminders to delete.');
+        return;
+      }
+      const target = this.reminders[0];
+      const prompt = `Do you want to delete the reminder for ${target.medicine_name} at ${target.reminder_time}? Please say Yes or No.`;
+      this.engine.setPendingConfirmation({
+        prompt,
+        actionLabel: `Delete reminder: ${target.medicine_name}`,
+        isSecurityConfirmation: false,
+        onConfirm: async () => {
+          if (idToken) {
+            await deleteMedicineReminder(idToken, target.id);
+          }
+          this.reminders = this.reminders.filter((r) => r.id !== target.id);
+          this.statusNote = `Deleted reminder for ${target.medicine_name}.`;
+          return `Deleted reminder for ${target.medicine_name}. What would you like to do next?`;
+        },
+        onCancel: async () => 'Kept your reminder. What would you like to do next?',
+      });
+      await this.speakPromptAndListen(prompt);
+      return;
+    }
+
     if (entities.reminder_time) {
-      this.memory.reminder_time = entities.reminder_time;
+      const medName = entities.medicine_name || 'Medicine';
+      const remTime = entities.reminder_time;
+      this.memory.reminder_time = remTime;
       if (entities.medicine_name) {
         this.memory.medicine_name = entities.medicine_name;
       }
-      const medLabel = entities.medicine_name ? `${entities.medicine_name} ` : 'your medicine ';
-      const prompt = `You asked for a reminder to take ${medLabel}at ${entities.reminder_time}. Is that correct? Please say Yes or No.`;
+      const prompt = `You asked for a daily reminder to take ${medName} at ${remTime}. Should I save this? Please say Yes or No.`;
       this.engine.setPendingConfirmation({
         prompt,
-        actionLabel: `Confirm reminder time: ${entities.reminder_time}`,
+        actionLabel: `Save reminder: ${medName} at ${remTime}`,
         isSecurityConfirmation: false,
         onConfirm: async () => {
-          this.statusNote = `Reminder details (${medLabel.trim()} at ${entities.reminder_time}) stored in conversation context for Phase 5.`;
-          return `Reminder details noted for ${entities.reminder_time}. Persistent reminder scheduling and notifications activate in Phase 5. What would you like to do next?`;
+          if (idToken) {
+            try {
+              const saved = await createMedicineReminder(idToken, {
+                medicine_name: medName,
+                reminder_time: remTime,
+                frequency: 'daily',
+                start_date: formatLocalDateYYYYMMDD(new Date()),
+                end_date: null,
+              });
+              this.reminders = [saved, ...this.reminders];
+              this.statusNote = `Saved reminder for ${saved.medicine_name} at ${saved.reminder_time}.`;
+              return `Reminder saved for ${saved.medicine_name} at ${saved.reminder_time} daily. What would you like to do next?`;
+            } catch (err) {
+              const errMsg = err instanceof Error ? err.message : 'Unable to save reminder to server.';
+              this.statusNote = errMsg;
+              return `${errMsg} What would you like to do next?`;
+            }
+          }
+          this.statusNote = `Reminder details (${medName} at ${remTime}) stored in context.`;
+          return `Reminder details noted for ${remTime}. Sign in with Firebase to persist reminders.`;
         },
         onCancel: async () => {
           delete this.memory.reminder_time;
@@ -642,22 +861,7 @@ export class DashboardConversationController {
     }
 
     await this.speakPromptAndListen(
-      'Medicine Reminders selected. You can say Remind me to take my medicine at 9 AM. Persistent reminder storage activates in Phase 5.',
-    );
-  }
-
-  private async handleModulePreviewIntent(intent: DashboardModuleId): Promise<void> {
-    this.activeModule = intent;
-    this.memory.last_module = intent;
-    this.onNavigateModule?.(intent);
-
-    const descriptor = DASHBOARD_MODULES.find((m) => m.id === intent);
-    const title = descriptor?.title ?? intent;
-    const phase = descriptor?.phaseStatus ?? 'an upcoming phase';
-    this.statusNote = `${title} recognized (${phase}).`;
-
-    await this.speakPromptAndListen(
-      `${title} selected. Full ${title.toLowerCase()} capabilities will be enabled in ${phase}. What would you like to do next?`,
+      'Medicine Reminders selected. You can say Remind me to take my medicine at 9 AM, Show reminders, or Delete a reminder.',
     );
   }
 }

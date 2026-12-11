@@ -8,7 +8,9 @@ from fastapi.responses import JSONResponse
 from app.config import get_settings
 from app.logging_config import configure_logging
 from app.routes.auth import router as auth_router
+from app.routes.emergency import router as emergency_router
 from app.routes.health import router as health_router
+from app.routes.healthcare import router as healthcare_router
 from app.routes.vision import router as vision_router
 from app.routes.voice import router as voice_router
 
@@ -45,6 +47,8 @@ app.include_router(health_router, prefix="/api/v1")
 app.include_router(voice_router, prefix="/api/v1")
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(vision_router, prefix="/api/v1")
+app.include_router(healthcare_router, prefix="/api/v1")
+app.include_router(emergency_router, prefix="/api/v1")
 
 
 @app.get("/")

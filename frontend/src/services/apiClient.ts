@@ -1,5 +1,20 @@
 import type { EmergencyContact, UserProfile } from '../types/auth';
 import type {
+  EmergencyCapabilitiesResponse,
+  EmergencySosRecord,
+  GeoCoordinates,
+} from '../types/emergency';
+import type {
+  AppointmentRequestRecord,
+  FacilitySearchResponse,
+  MedicineIdentificationResponse,
+  MedicineReminder,
+  PrescriptionItem,
+  PrescriptionReadResponse,
+  PrescriptionRecord,
+  ReminderFrequency,
+} from '../types/healthcare';
+import type {
   ObjectDetectionResponse,
   ObstacleDetectionResponse,
   OcrResponse,
@@ -215,4 +230,241 @@ export function detectObstaclesInImage(imageBlob: Blob): Promise<ObstacleDetecti
 
 export function extractTextFromImage(imageBlob: Blob): Promise<OcrResponse> {
   return postVisionImage<OcrResponse>('/vision/ocr', imageBlob);
+}
+
+async function postAuthedVisionImage<T>(
+  endpoint: string,
+  idToken: string,
+  imageBlob: Blob,
+): Promise<T> {
+  const formData = new FormData();
+  formData.append('image', imageBlob, 'capture.jpg');
+  const response = await fetch(`${getApiBaseUrl()}${endpoint}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${idToken}` },
+    body: formData,
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, `Healthcare vision request failed (${response.status})`));
+  }
+  return response.json() as Promise<T>;
+}
+
+export function identifyMedicineImage(
+  idToken: string,
+  imageBlob: Blob,
+): Promise<MedicineIdentificationResponse> {
+  return postAuthedVisionImage<MedicineIdentificationResponse>(
+    '/healthcare/medicine/identify',
+    idToken,
+    imageBlob,
+  );
+}
+
+export function readPrescriptionImage(
+  idToken: string,
+  imageBlob: Blob,
+): Promise<PrescriptionReadResponse> {
+  return postAuthedVisionImage<PrescriptionReadResponse>(
+    '/healthcare/prescriptions/read',
+    idToken,
+    imageBlob,
+  );
+}
+
+export async function listPrescriptions(idToken: string): Promise<PrescriptionRecord[]> {
+  const response = await fetch(`${getApiBaseUrl()}/healthcare/prescriptions`, {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, `Failed to list prescriptions (${response.status})`));
+  }
+  return response.json() as Promise<PrescriptionRecord[]>;
+}
+
+export async function savePrescription(
+  idToken: string,
+  payload: { prescribed_by?: string | null; raw_text: string; medicines: PrescriptionItem[] },
+): Promise<PrescriptionRecord> {
+  const response = await fetch(`${getApiBaseUrl()}/healthcare/prescriptions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, `Failed to save prescription (${response.status})`));
+  }
+  return response.json() as Promise<PrescriptionRecord>;
+}
+
+export async function listMedicineReminders(idToken: string): Promise<MedicineReminder[]> {
+  const response = await fetch(`${getApiBaseUrl()}/healthcare/reminders`, {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, `Failed to list reminders (${response.status})`));
+  }
+  return response.json() as Promise<MedicineReminder[]>;
+}
+
+export async function createMedicineReminder(
+  idToken: string,
+  payload: {
+    medicine_name: string;
+    reminder_time: string;
+    frequency: ReminderFrequency;
+    start_date: string;
+    end_date?: string | null;
+  },
+): Promise<MedicineReminder> {
+  const response = await fetch(`${getApiBaseUrl()}/healthcare/reminders`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, `Failed to create reminder (${response.status})`));
+  }
+  return response.json() as Promise<MedicineReminder>;
+}
+
+export async function deleteMedicineReminder(idToken: string, reminderId: string): Promise<void> {
+  const response = await fetch(`${getApiBaseUrl()}/healthcare/reminders/${reminderId}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, `Failed to delete reminder (${response.status})`));
+  }
+}
+
+export async function searchHealthcareFacilities(
+  idToken: string,
+  params: { query?: string; lat?: number; lng?: number },
+): Promise<FacilitySearchResponse> {
+  const qs = new URLSearchParams();
+  if (params.query) qs.set('query', params.query);
+  if (params.lat !== undefined) qs.set('lat', String(params.lat));
+  if (params.lng !== undefined) qs.set('lng', String(params.lng));
+
+  const response = await fetch(`${getApiBaseUrl()}/healthcare/facilities?${qs.toString()}`, {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, `Facility search failed (${response.status})`));
+  }
+  return response.json() as Promise<FacilitySearchResponse>;
+}
+
+export async function listAppointmentRequests(idToken: string): Promise<AppointmentRequestRecord[]> {
+  const response = await fetch(`${getApiBaseUrl()}/healthcare/appointments`, {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, `Failed to list appointments (${response.status})`));
+  }
+  return response.json() as Promise<AppointmentRequestRecord[]>;
+}
+
+export async function createAppointmentRequest(
+  idToken: string,
+  payload: {
+    facility_name: string;
+    facility_address?: string | null;
+    preferred_date: string;
+    preferred_time: string;
+    notes?: string | null;
+  },
+): Promise<AppointmentRequestRecord> {
+  const response = await fetch(`${getApiBaseUrl()}/healthcare/appointments`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, `Failed to submit appointment request (${response.status})`));
+  }
+  return response.json() as Promise<AppointmentRequestRecord>;
+}
+
+export async function fetchEmergencyCapabilities(): Promise<EmergencyCapabilitiesResponse> {
+  const response = await fetch(`${getApiBaseUrl()}/emergency/capabilities`);
+  if (!response.ok) {
+    throw new Error(`Emergency capabilities failed (${response.status})`);
+  }
+  return response.json() as Promise<EmergencyCapabilitiesResponse>;
+}
+
+export async function triggerEmergencySos(
+  idToken: string,
+  payload: {
+    coordinates?: GeoCoordinates | null;
+    trigger_source: 'voice' | 'button';
+    note?: string | null;
+  },
+): Promise<EmergencySosRecord> {
+  const response = await fetch(`${getApiBaseUrl()}/emergency/sos`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, `Emergency SOS failed (${response.status})`));
+  }
+  return response.json() as Promise<EmergencySosRecord>;
+}
+
+export async function cancelEmergencySos(
+  idToken: string,
+  alertId: string,
+): Promise<EmergencySosRecord> {
+  const response = await fetch(`${getApiBaseUrl()}/emergency/sos/${alertId}/cancel`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, `Cancel SOS failed (${response.status})`));
+  }
+  return response.json() as Promise<EmergencySosRecord>;
+}
+
+export async function listEmergencyHistory(idToken: string): Promise<EmergencySosRecord[]> {
+  const response = await fetch(`${getApiBaseUrl()}/emergency/history`, {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, `Emergency history failed (${response.status})`));
+  }
+  return response.json() as Promise<EmergencySosRecord[]>;
+}
+
+export async function updateEmergencyLiveLocation(
+  idToken: string,
+  alertId: string,
+  coordinates: GeoCoordinates,
+): Promise<EmergencySosRecord> {
+  const response = await fetch(`${getApiBaseUrl()}/emergency/sos/${alertId}/location`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(coordinates),
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, `Live GPS update failed (${response.status})`));
+  }
+  return response.json() as Promise<EmergencySosRecord>;
 }

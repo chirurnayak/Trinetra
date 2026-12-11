@@ -25,5 +25,6 @@ async def health_check(settings: Settings = Depends(get_settings)) -> dict:
             "firebase": is_firebase_admin_configured(settings),
             "yolo_vision": is_yolo_runtime_available(),
             "cloud_vision_ocr": settings.cloud_vision_configured,
+            "emergency_gps": True,
         },
     }

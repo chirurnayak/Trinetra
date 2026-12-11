@@ -64,11 +64,10 @@ describe('DashboardConversationController (Phase 3)', () => {
     expect(spoken[spoken.length - 1]).toContain('Mangalore to Udupi');
     await engine.submitManualText('Yes');
 
-    // Navigation retains destination
+    // Navigation notes Google Maps disabled & retains destination context
     await engine.submitManualText('Navigate to Apollo Hospital');
     expect(controller.getSnapshot().activeModule).toBe('navigation');
     expect(controller.getSnapshot().memory.destination).toBe('Apollo Hospital');
-    await engine.submitManualText('Yes');
 
     // Reminder captures time
     await engine.submitManualText('Remind me to take my medicine at 9 AM');
@@ -131,5 +130,109 @@ describe('DashboardConversationController (Phase 3)', () => {
     expect(engine.getSnapshot().pendingConfirmation?.isSecurityConfirmation).toBe(true);
     await engine.submitManualText('Yes');
     expect(onSignOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('creates, lists, and deletes medicine reminders through voice confirmation', async () => {
+    const { engine, controller, spoken } = createTestDashboard();
+
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'POST') {
+        return {
+          ok: true,
+          json: async () => ({
+            id: 'rem-99',
+            user_id: 'uid-321',
+            medicine_name: 'Medicine',
+            reminder_time: '9 AM',
+            normalized_hhmm: '09:00',
+            frequency: 'daily',
+            start_date: '2026-12-11',
+            end_date: null,
+            created_at: '2026-12-11T10:00:00Z',
+            active: true,
+          }),
+        } as Response;
+      }
+      if (method === 'DELETE') {
+        return {
+          ok: true,
+          json: async () => ({ deleted: true, reminder_id: 'rem-99' }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        json: async () => [
+          {
+            id: 'rem-99',
+            user_id: 'uid-321',
+            medicine_name: 'Medicine',
+            reminder_time: '9 AM',
+            normalized_hhmm: '09:00',
+            frequency: 'daily',
+            start_date: '2026-12-11',
+            end_date: null,
+            created_at: '2026-12-11T10:00:00Z',
+            active: true,
+          },
+        ],
+      } as Response;
+    });
+
+    await engine.submitManualText('Remind me to take my medicine at 9 AM');
+    expect(spoken[spoken.length - 1]).toContain('Should I save this?');
+    await engine.submitManualText('Yes');
+    expect(controller.getSnapshot().reminders).toHaveLength(1);
+
+    await engine.submitManualText('Show reminders');
+    expect(spoken[spoken.length - 1]).toContain('Medicine at 9 AM');
+
+    await engine.submitManualText('Delete a reminder');
+    await engine.submitManualText('Yes');
+    expect(controller.getSnapshot().reminders).toHaveLength(0);
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
+  it('supports Emergency 5s accidental-trigger cancellation and honest SOS dispatch', async () => {
+    const { engine, controller, spoken } = createTestDashboard();
+
+    await engine.submitManualText('Emergency');
+    expect(engine.getSnapshot().pendingConfirmation?.isSecurityConfirmation).toBe(true);
+    await engine.submitManualText('Yes');
+
+    expect(controller.getSnapshot().emergencyCountdownActive).toBe(true);
+    expect(spoken[spoken.length - 1]).toContain('5 seconds');
+
+    // Cancel verbally during countdown
+    await engine.submitManualText('Cancel');
+    expect(controller.getSnapshot().emergencyCountdownActive).toBe(false);
+    expect(spoken[spoken.length - 1]).toContain('Emergency alert cancelled');
+
+    // Trigger immediate SOS dispatch
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        id: 'sos-1',
+        user_id: 'uid-321',
+        user_name: 'Vikram Nair',
+        user_phone: '+919876543210',
+        coordinates: null,
+        location_url: null,
+        last_location_updated_at: null,
+        dispatch_results: [],
+        delivery_confirmed: false,
+        status: 'active_unconfirmed_delivery',
+        emergency_service_number: '112',
+        spoken_result:
+          'Emergency alert recorded, but automatic message delivery to your contacts could not be confirmed.',
+        created_at: '2026-12-11T14:00:00Z',
+        cancelled_at: null,
+      }),
+    } as Response);
+
+    await controller.dispatchEmergencySosNow('voice');
+    expect(controller.getSnapshot().activeEmergencyAlert?.delivery_confirmed).toBe(false);
+    expect(spoken[spoken.length - 1]).toContain('could not be confirmed');
+    controller.dispose();
   });
 });

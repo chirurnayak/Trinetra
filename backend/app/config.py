@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     yolo_confidence_threshold: float = 0.35
     google_maps_api_key: str = ""
     fcm_server_key: str = ""
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    twilio_from_number: str = ""
+    emergency_hotline_number: str = "112"
 
     @property
     def cors_origin_list(self) -> List[str]:
@@ -58,6 +62,20 @@ class Settings(BaseSettings):
     def cloud_vision_configured(self) -> bool:
         """Return True if Google Cloud Vision API key is provided."""
         return bool(self.google_cloud_vision_api_key.strip())
+
+    @property
+    def google_maps_configured(self) -> bool:
+        """Return True if Google Maps API key is provided."""
+        return bool(self.google_maps_api_key.strip())
+
+    @property
+    def twilio_configured(self) -> bool:
+        """Return True if Twilio SMS credentials are configured for SOS alerts."""
+        return bool(
+            self.twilio_account_sid.strip()
+            and self.twilio_auth_token.strip()
+            and self.twilio_from_number.strip()
+        )
 
 
 @lru_cache
