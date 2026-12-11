@@ -69,10 +69,6 @@ export const HomePage: React.FC = () => {
     }
   }, [snapshot.micPermission, snapshot.audioUnlocked, startVoiceSession]);
 
-  const handleCleanupRecaptcha = React.useCallback(() => {
-    authController.cleanupRecaptcha();
-  }, [authController]);
-
   return (
     <div className="min-h-screen bg-surface text-navy-900">
       <a
@@ -99,16 +95,12 @@ export const HomePage: React.FC = () => {
           authSnapshot={authSnapshot}
           micPermission={snapshot.micPermission}
           voiceState={snapshot.state}
-          backendFirebaseReady={backendHealth ? backendHealth.integrations.firebase : null}
           onStartNewUser={() => void authController.beginNewUserRegistration()}
           onStartExistingUser={() => void authController.beginExistingUserLogin()}
           onSubmitInput={(value) => void submitTextCommand(value)}
-          onRetryOtp={() => void authController.sendFirebaseOtp(false)}
-          onResendOtp={() => void authController.sendFirebaseOtp(true)}
           onChangePhoneNumber={() => void authController.changePhoneNumber()}
           onSignOut={() => void authController.signOut()}
           onBackToWelcome={() => void authController.startWelcomeFlow()}
-          onCleanupRecaptcha={handleCleanupRecaptcha}
         />
 
         <AccessibleCommandBar

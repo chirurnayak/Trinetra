@@ -23,7 +23,7 @@ const STATE_CONFIG: Record<
   }
 > = {
   IDLE: {
-    label: 'Ready',
+    label: 'Waiting for user',
     description: 'Press Spacebar or tap Speak to start listening.',
     badgeClass: 'bg-surface text-navy-900 border-softblue-200',
     borderClass: 'border-softblue-200',
@@ -50,6 +50,13 @@ const STATE_CONFIG: Record<
     borderClass: 'border-softblue-300',
     icon: <Loader2 className="h-7 w-7 text-navy-800 animate-spin" aria-hidden="true" />,
   },
+  EXECUTING: {
+    label: 'Executing',
+    description: 'Running your requested Trinetra action...',
+    badgeClass: 'bg-navy-900 text-teal-300 border-teal-500',
+    borderClass: 'border-teal-500',
+    icon: <Loader2 className="h-7 w-7 text-teal-600 animate-spin" aria-hidden="true" />,
+  },
   CONFIRMING: {
     label: 'Confirmation Required',
     description: 'Say Yes or No to confirm this action.',
@@ -58,7 +65,7 @@ const STATE_CONFIG: Record<
     icon: <CheckCircle2 className="h-7 w-7 text-teal-600" aria-hidden="true" />,
   },
   ERROR: {
-    label: 'Attention Needed',
+    label: 'Error',
     description: 'Voice input encountered an issue. Press Spacebar to retry or type below.',
     badgeClass: 'bg-red-50 text-red-800 border-red-300',
     borderClass: 'border-red-400',

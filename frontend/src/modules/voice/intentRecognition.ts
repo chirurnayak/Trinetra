@@ -1,5 +1,9 @@
 import { requestIntentParse, type ConversationTurnPayload } from '../../services/apiClient';
-import type { IntentResult, TrinetraIntent } from '../../types/voice';
+import type {
+  CommandPriorityCategory,
+  IntentResult,
+  TrinetraIntent,
+} from '../../types/voice';
 
 const ALLOWED_INTENTS = new Set<TrinetraIntent>([
   'new_user',
@@ -9,6 +13,9 @@ const ALLOWED_INTENTS = new Set<TrinetraIntent>([
   'repeat',
   'help',
   'cancel',
+  'go_back',
+  'dashboard',
+  'surroundings',
   'object_detection',
   'obstacle_detection',
   'read_text',
@@ -75,14 +82,49 @@ const LOCAL_RULES: LocalRule[] = [
     needsConfirmation: false,
   },
   {
+    intent: 'go_back',
+    patterns: [/\bgo back\b/i, /\bprevious (?:feature|module|screen|page)\b/i, /^back$/i],
+    confidence: 0.93,
+    needsConfirmation: false,
+  },
+  {
+    intent: 'dashboard',
+    patterns: [
+      /\breturn to dashboard\b/i,
+      /\bgo to dashboard\b/i,
+      /\bopen dashboard\b/i,
+      /\bmain dashboard\b/i,
+      /\bhome screen\b/i,
+    ],
+    confidence: 0.93,
+    needsConfirmation: false,
+  },
+  {
     intent: 'cancel',
-    patterns: [/\bcancel\b/i, /\bstop\b/i, /\bnever mind\b/i, /\bgo back\b/i],
+    patterns: [/\bcancel\b/i, /\bstop\b/i, /\bnever mind\b/i],
     confidence: 0.9,
     needsConfirmation: false,
   },
   {
+    intent: 'surroundings',
+    patterns: [
+      /\bsurroundings\b/i,
+      /\bwhat is happening around me\b/i,
+      /\bdescribe my surroundings\b/i,
+      /\bsee my surroundings\b/i,
+      /\bwhat is around me\b/i,
+    ],
+    confidence: 0.95,
+    needsConfirmation: false,
+  },
+  {
     intent: 'object_detection',
-    patterns: [/\bobject detection\b/i, /\bidentify objects?\b/i, /\bwhat is around\b/i, /\bwhat is in front\b/i],
+    patterns: [
+      /\bobject detection\b/i,
+      /\bidentify objects?\b/i,
+      /\bwhat is in front\b/i,
+      /\btake me to object detection\b/i,
+    ],
     confidence: 0.92,
     needsConfirmation: false,
   },
@@ -208,6 +250,45 @@ function extractLocalEntities(
   return entities;
 }
 
+export function classifyCommandCategory(
+  intent: TrinetraIntent,
+): CommandPriorityCategory {
+  if (intent === 'emergency') return 'EMERGENCY';
+  if (intent === 'cancel' || intent === 'exit') return 'STOP_OR_CANCEL';
+  if (
+    intent === 'go_back' ||
+    intent === 'dashboard' ||
+    intent === 'surroundings' ||
+    intent === 'object_detection' ||
+    intent === 'obstacle_detection' ||
+    intent === 'read_text' ||
+    intent === 'medicine_assistance' ||
+    intent === 'prescription_reader' ||
+    intent === 'medicine_reminders' ||
+    intent === 'healthcare_assistance' ||
+    intent === 'navigation' ||
+    intent === 'bus_booking' ||
+    intent === 'my_profile'
+  ) {
+    return 'GLOBAL_NAVIGATION';
+  }
+  if (intent === 'help' || intent === 'repeat') return 'GENERAL_QUESTION';
+  if (
+    intent === 'confirm_yes' ||
+    intent === 'confirm_no' ||
+    intent === 'new_user' ||
+    intent === 'existing_user'
+  ) {
+    return 'MODULE_COMMAND';
+  }
+  return 'UNKNOWN';
+}
+
+export function isGlobalPriorityIntent(intent: TrinetraIntent): boolean {
+  const cat = classifyCommandCategory(intent);
+  return cat === 'GLOBAL_NAVIGATION' || cat === 'EMERGENCY' || cat === 'STOP_OR_CANCEL';
+}
+
 export function recognizeIntentLocally(
   transcript: string,
   expectedType?: string,
@@ -221,6 +302,7 @@ export function recognizeIntentLocally(
       if (rule && rule.patterns.some((p) => p.test(normalizedText))) {
         return {
           intent: rule.intent,
+          category: classifyCommandCategory(rule.intent),
           confidence: rule.confidence,
           entities: {},
           source: 'local_fallback',
@@ -235,6 +317,7 @@ export function recognizeIntentLocally(
     if (rule.patterns.some((pattern) => pattern.test(normalizedText))) {
       return {
         intent: rule.intent,
+        category: classifyCommandCategory(rule.intent),
         confidence: rule.confidence,
         entities: extractLocalEntities(rule.intent, normalizedText, memory),
         source: 'local_fallback',
@@ -246,6 +329,7 @@ export function recognizeIntentLocally(
 
   return {
     intent: 'unknown',
+    category: 'UNKNOWN',
     confidence: 0.25,
     entities: {},
     source: 'local_fallback',
@@ -281,6 +365,7 @@ export async function recognizeIntent(params: {
       : 'unknown';
     return {
       intent,
+      category: classifyCommandCategory(intent),
       confidence: remote.confidence,
       entities: remote.entities ?? {},
       source: remote.source,

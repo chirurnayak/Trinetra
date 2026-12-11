@@ -22,11 +22,14 @@ import {
   normalizePhoneNumber,
   normalizeSpokenName,
 } from '../authentication/phoneUtils';
-import { recognizeIntent } from './intentRecognition';
+import { ContextManager } from './contextManager';
+import { isGlobalPriorityIntent, recognizeIntent } from './intentRecognition';
+import { NavigationManager } from './navigationManager';
 import type { VoiceEngine } from './voiceEngine';
 
 export type DashboardModuleId =
   | 'home'
+  | 'surroundings'
   | 'object_detection'
   | 'obstacle_detection'
   | 'read_text'
@@ -48,6 +51,13 @@ export interface DashboardModuleDescriptor {
 }
 
 export const DASHBOARD_MODULES: DashboardModuleDescriptor[] = [
+  {
+    id: 'surroundings',
+    title: 'Surroundings',
+    description: 'Describe your surroundings and visible spatial layout.',
+    sampleVoiceCommand: 'Describe my surroundings',
+    phaseStatus: 'Active',
+  },
   {
     id: 'object_detection',
     title: 'Object Detection',
@@ -161,7 +171,7 @@ export interface DashboardControllerOptions {
 }
 
 const HELP_DASHBOARD_PROMPT =
-  'You can say Object Detection, Obstacle Detection, Read Text, Medicine Assistance, Prescription Reader, Medicine Reminders, Healthcare Assistance, Emergency, Navigation, Bus Booking, My Profile, or Exit.';
+  'You can say Surroundings, Object Detection, Obstacle Detection, Read Text, Medicine Assistance, Prescription Reader, Medicine Reminders, Healthcare Assistance, Emergency, Navigation, Bus Booking, My Profile, Go Back, Return to Dashboard, or Exit.';
 
 export class DashboardConversationController {
   private readonly engine: VoiceEngine;
@@ -171,6 +181,8 @@ export class DashboardConversationController {
   private readonly onNavigateModule?: (moduleId: DashboardModuleId) => void;
   private readonly useBackendIntent: boolean;
   private readonly listeners = new Set<DashboardListener>();
+  private readonly contextManager = new ContextManager();
+  private readonly navigationManager: NavigationManager;
 
   private activeModule: DashboardModuleId = 'home';
   private memory: Record<string, string> = {};
@@ -197,6 +209,11 @@ export class DashboardConversationController {
     this.onSignOut = options.onSignOut;
     this.onNavigateModule = options.onNavigateModule;
     this.useBackendIntent = options.useBackendIntent ?? true;
+    this.navigationManager = new NavigationManager(this.contextManager, (modId) => {
+      this.activeModule = modId as DashboardModuleId;
+      this.memory.last_module = modId;
+      this.onNavigateModule?.(this.activeModule);
+    });
   }
 
   public bindToVoiceEngine(): void {
@@ -380,8 +397,9 @@ export class DashboardConversationController {
   }
 
   public async selectModule(moduleId: DashboardModuleId): Promise<void> {
-    this.activeModule = moduleId;
-    this.onNavigateModule?.(moduleId);
+    this.profileSubStep = 'none';
+    this.engine.setPendingConfirmation(null);
+    await this.navigationManager.switchTo(moduleId);
 
     if (moduleId === 'home') {
       await this.speakPromptAndListen('Returned to the main dashboard. What would you like to do today?');
@@ -403,6 +421,7 @@ export class DashboardConversationController {
     this.memory.last_module = moduleId;
 
     if (
+      moduleId === 'surroundings' ||
       moduleId === 'object_detection' ||
       moduleId === 'obstacle_detection' ||
       moduleId === 'read_text' ||
@@ -468,7 +487,8 @@ export class DashboardConversationController {
     }
 
     if (
-      (this.activeModule === 'object_detection' ||
+      (this.activeModule === 'surroundings' ||
+        this.activeModule === 'object_detection' ||
         this.activeModule === 'obstacle_detection' ||
         this.activeModule === 'read_text' ||
         this.activeModule === 'medicine_assistance' ||
@@ -477,6 +497,7 @@ export class DashboardConversationController {
     ) {
       this.visionCaptureCounter += 1;
       this.statusNote = 'Capturing and analyzing visual frame...';
+      this.engine.setExecuting('Analyzing visual frame...');
       this.emit();
       return;
     }
@@ -493,7 +514,13 @@ export class DashboardConversationController {
       useBackend: this.useBackendIntent,
     });
 
-    if (pending) {
+    if (
+      pending &&
+      (!isGlobalPriorityIntent(result.intent) ||
+        result.intent === 'confirm_yes' ||
+        result.intent === 'confirm_no' ||
+        result.intent === 'cancel')
+    ) {
       await this.handleConfirmationReply(result.intent);
       return;
     }
@@ -508,12 +535,34 @@ export class DashboardConversationController {
       return;
     }
 
-    if (result.intent === 'cancel') {
-      this.activeModule = 'home';
-      this.onNavigateModule?.('home');
-      await this.speakPromptAndListen('Cancelled. What would you like to do today?');
+    if (result.intent === 'go_back') {
+      const prev = await this.navigationManager.goBack();
+      if (prev) {
+        const desc = DASHBOARD_MODULES.find((m) => m.id === prev);
+        const title = desc?.title ?? (prev === 'home' ? 'Main Dashboard' : prev);
+        this.statusNote = `Returned to ${title}.`;
+        await this.speakPromptAndListen(`Going back to ${title}. What would you like to do next?`);
+      } else {
+        await this.navigationManager.returnToDashboard();
+        await this.speakPromptAndListen('You are on the main dashboard. What would you like to do today?');
+      }
       return;
     }
+
+    if (result.intent === 'dashboard') {
+      await this.navigationManager.returnToDashboard();
+      this.statusNote = 'Returned to main dashboard.';
+      await this.speakPromptAndListen('Returned to the main dashboard. What would you like to do today?');
+      return;
+    }
+
+    if (result.intent === 'cancel') {
+      await this.navigationManager.returnToDashboard();
+      await this.speakPromptAndListen('Stopped. What would you like to do today?');
+      return;
+    }
+
+    this.engine.setExecuting(`Running ${result.intent.replace(/_/g, ' ')}...`);
 
     switch (result.intent) {
       case 'emergency':
@@ -540,6 +589,7 @@ export class DashboardConversationController {
         await this.handleMedicineReminderIntent(result.entities, trimmed);
         return;
 
+      case 'surroundings':
       case 'object_detection':
       case 'obstacle_detection':
       case 'read_text':
@@ -805,9 +855,7 @@ export class DashboardConversationController {
   }
 
   private async handleNavigationIntent(entities: Record<string, string>): Promise<void> {
-    this.activeModule = 'navigation';
-    this.memory.last_module = 'navigation';
-    this.onNavigateModule?.('navigation');
+    await this.navigationManager.switchTo('navigation');
 
     const destination = entities.destination?.trim();
     if (!destination) {
@@ -883,9 +931,7 @@ export class DashboardConversationController {
   }
 
   private async handleBusBookingIntent(entities: Record<string, string>): Promise<void> {
-    this.activeModule = 'bus_booking';
-    this.memory.last_module = 'bus_booking';
-    this.onNavigateModule?.('bus_booking');
+    await this.navigationManager.switchTo('bus_booking');
 
     if (entities.source && entities.destination) {
       this.memory.bus_source = entities.source;

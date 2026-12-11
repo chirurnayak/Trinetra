@@ -24,10 +24,12 @@ class EmergencyContact(BaseModel):
 
 
 class RegisterUserRequest(BaseModel):
-    """Registration payload submitted after Firebase Phone OTP verification."""
+    """Convenience voice registration payload (name + phone number, no OTP)."""
 
     full_name: str = Field(..., min_length=2, max_length=120)
+    phone_number: str = Field(..., description="Normalized E.164 phone number, e.g., +919876543210")
     emergency_contact: Optional[EmergencyContact] = None
+    preferences: Optional["UserPreferences"] = None
 
     @field_validator("full_name")
     @classmethod
@@ -35,6 +37,28 @@ class RegisterUserRequest(BaseModel):
         cleaned = re.sub(r"\s+", " ", value.strip())
         if len(cleaned) < 2:
             raise ValueError("Full name must contain at least 2 characters.")
+        return cleaned
+
+    @field_validator("phone_number")
+    @classmethod
+    def validate_phone_e164(cls, value: str) -> str:
+        cleaned = re.sub(r"[\s\-()]+", "", value.strip())
+        if not E164_PHONE_REGEX.match(cleaned):
+            raise ValueError("Phone number must be in valid E.164 format (e.g., +919876543210).")
+        return cleaned
+
+
+class LoginUserRequest(BaseModel):
+    """Convenience profile lookup by registered phone number (no OTP)."""
+
+    phone_number: str = Field(..., description="Normalized E.164 phone number, e.g., +919876543210")
+
+    @field_validator("phone_number")
+    @classmethod
+    def validate_login_phone_e164(cls, value: str) -> str:
+        cleaned = re.sub(r"[\s\-()]+", "", value.strip())
+        if not E164_PHONE_REGEX.match(cleaned):
+            raise ValueError("Phone number must be in valid E.164 format (e.g., +919876543210).")
         return cleaned
 
 
@@ -47,7 +71,7 @@ class UserPreferences(BaseModel):
 
 
 class UserProfileResponse(BaseModel):
-    """Stored user profile returned to authenticated frontend sessions."""
+    """Stored user profile returned to active frontend sessions."""
 
     user_id: str
     full_name: str
@@ -56,7 +80,8 @@ class UserProfileResponse(BaseModel):
     last_login_at: Optional[str] = None
     emergency_contacts: List[EmergencyContact] = Field(default_factory=list)
     preferences: UserPreferences = Field(default_factory=UserPreferences)
-    auth_provider: str = "firebase_phone_otp"
+    auth_provider: str = "voice_profile"
+    session_token: Optional[str] = None
 
 
 class AuthStatusResponse(BaseModel):

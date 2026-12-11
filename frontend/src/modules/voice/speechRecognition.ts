@@ -200,8 +200,8 @@ export class SpeechRecognitionController {
   public listenOnce(options: ListenOptions = {}): Promise<RecognitionResult> {
     const {
       lang = 'en-US',
-      silenceTimeoutMs = 2000,
-      maxListenTimeoutMs = 9000,
+      silenceTimeoutMs = 1200,
+      maxListenTimeoutMs = 8000,
       minConfidence = 0.35,
       onInterim,
     } = options;
@@ -288,7 +288,7 @@ export class SpeechRecognitionController {
         reject(new SpeechRecognitionError(code, message));
       };
 
-      const resetSilenceTimer = () => {
+      const resetSilenceTimer = (customDelayMs?: number) => {
         if (this.silenceTimer) clearTimeout(this.silenceTimer);
         this.silenceTimer = setTimeout(() => {
           if (settled || sessionId !== this.activeSessionId) return;
@@ -297,7 +297,7 @@ export class SpeechRecognitionController {
           } else {
             finishError('no-speech', 'Silence detected without a clear response.');
           }
-        }, silenceTimeoutMs);
+        }, customDelayMs ?? silenceTimeoutMs);
       };
 
       this.maxListenTimer = setTimeout(() => {
@@ -345,10 +345,10 @@ export class SpeechRecognitionController {
         }
 
         if (receivedFinal && latestTranscript) {
-          // Give brief silence grace window in case speaker continues a phrase, then finalize.
-          resetSilenceTimer();
+          // Brief grace window after final result so desktop and Android Chrome stop promptly.
+          resetSilenceTimer(Math.min(silenceTimeoutMs, 450));
         } else if (latestTranscript) {
-          resetSilenceTimer();
+          resetSilenceTimer(silenceTimeoutMs);
         }
       };
 

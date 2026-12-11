@@ -297,4 +297,60 @@ describe('DashboardConversationController (Phase 3)', () => {
     expect(spoken[spoken.length - 1]).toContain('could not be confirmed');
     controller.dispose();
   });
+
+  it('switches modules globally via voice from any module and supports Go back, Return to dashboard, Stop, Repeat, and Help', async () => {
+    const { engine, controller, spoken } = createTestDashboard();
+
+    await engine.submitManualText('Object detection');
+    expect(controller.getSnapshot().activeModule).toBe('object_detection');
+
+    // Object Detection -> Surroundings
+    await engine.submitManualText('I want to see my surroundings');
+    expect(controller.getSnapshot().activeModule).toBe('surroundings');
+
+    // Surroundings -> OCR
+    await engine.submitManualText('Read this document');
+    expect(controller.getSnapshot().activeModule).toBe('read_text');
+
+    // OCR -> Healthcare
+    await engine.submitManualText('Open healthcare');
+    expect(controller.getSnapshot().activeModule).toBe('healthcare_assistance');
+
+    // Healthcare -> Navigation
+    await engine.submitManualText('Navigate somewhere');
+    expect(controller.getSnapshot().activeModule).toBe('navigation');
+
+    // Navigation -> Object Detection
+    await engine.submitManualText('Take me to object detection');
+    expect(controller.getSnapshot().activeModule).toBe('object_detection');
+
+    // Go back -> Navigation
+    await engine.submitManualText('Go back');
+    expect(controller.getSnapshot().activeModule).toBe('navigation');
+
+    // Return to dashboard -> home
+    await engine.submitManualText('Return to dashboard');
+    expect(controller.getSnapshot().activeModule).toBe('home');
+
+    // Help & Repeat
+    await engine.submitManualText('Help');
+    const helpPrompt = spoken[spoken.length - 1];
+    expect(helpPrompt).toContain('Surroundings');
+
+    await engine.submitManualText('Repeat');
+    expect(spoken[spoken.length - 1]).toBe(helpPrompt);
+
+    // Stop from inside a module
+    await engine.submitManualText('What is happening around me?');
+    expect(controller.getSnapshot().activeModule).toBe('surroundings');
+    await engine.submitManualText('Stop');
+    expect(controller.getSnapshot().activeModule).toBe('home');
+
+    // Any Feature -> Emergency
+    await engine.submitManualText('Open healthcare');
+    await engine.submitManualText('Emergency');
+    expect(engine.getSnapshot().pendingConfirmation?.isSecurityConfirmation).toBe(true);
+    await engine.submitManualText('No');
+    controller.dispose();
+  });
 });

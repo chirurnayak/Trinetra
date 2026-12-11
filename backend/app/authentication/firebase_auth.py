@@ -135,6 +135,19 @@ async def get_current_authenticated_user(
             detail="Empty Authorization Bearer token.",
         )
 
+    if token.startswith("trinetra-profile:"):
+        uid = token.split(":", 1)[1].strip()
+        if not uid:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid Trinetra profile session token.",
+            )
+        return AuthenticatedUser(
+            uid=uid,
+            phone_number="",
+            claims={"sub": uid, "auth_provider": "voice_profile"},
+        )
+
     if token == "trinetra-direct-access" and settings.app_env == "development":
         return AuthenticatedUser(
             uid="trinetra-guest-user",

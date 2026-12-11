@@ -57,6 +57,7 @@ export class VoiceEngine {
   private recommendedTtsMode: 'elevenlabs' | 'browser_speech_synthesis' = 'browser_speech_synthesis';
   private speechRate = 0.96;
   private preferElevenLabs = true;
+  private language: 'en-IN' | 'kn-IN' | 'hi-IN' = 'en-IN';
 
   private readonly postSpeechGuardMs: number;
   private readonly duplicateWindowMs: number;
@@ -208,6 +209,24 @@ export class VoiceEngine {
     return false;
   }
 
+  public setLanguage(lang: 'en-IN' | 'kn-IN' | 'hi-IN'): void {
+    this.language = lang;
+    this.emit();
+  }
+
+  public getLanguage(): 'en-IN' | 'kn-IN' | 'hi-IN' {
+    return this.language;
+  }
+
+  public setExecuting(label?: string): void {
+    this.state = 'EXECUTING';
+    if (label) {
+      this.addLog('status', label);
+    } else {
+      this.emit();
+    }
+  }
+
   public setSpeechPreferences(prefs: { rate?: number; preferElevenLabs?: boolean }): void {
     if (typeof prefs.rate === 'number') {
       this.speechRate = Math.max(0.6, Math.min(1.6, prefs.rate));
@@ -235,6 +254,7 @@ export class VoiceEngine {
     const result = await this.tts.speak(trimmed, {
       rate: this.speechRate,
       preferElevenLabs: this.preferElevenLabs,
+      lang: options.lang ?? this.language,
       ...options,
     });
 
@@ -262,13 +282,23 @@ export class VoiceEngine {
     if (this.postSpeechGuardMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, this.postSpeechGuardMs));
     }
-    return this.listen(listenOptions);
+    // Release command-processing lock before opening mic for the next user turn.
+    this.isProcessingCommand = false;
+    const transcript = await this.listen(listenOptions);
+    if (transcript && this.onTranscriptHandler) {
+      await this.dispatchTranscript(transcript);
+    }
+    return transcript;
   }
 
   public async listen(options: ListenOptions = {}): Promise<string | null> {
     // Do not start recording while TTS is speaking.
     if (this.tts.isSpeaking || this.state === 'SPEAKING') {
       this.tts.interrupt();
+    }
+    // Prevent duplicate concurrent recognition sessions.
+    if (this.recognition.isListening) {
+      this.recognition.abort();
     }
 
     if (!this.recognition.isSupported) {
@@ -302,6 +332,7 @@ export class VoiceEngine {
 
       try {
         const result = await this.recognition.listenOnce({
+          lang: this.language,
           ...options,
           onInterim: (interim) => {
             this.interimTranscript = interim;
@@ -414,8 +445,18 @@ export class VoiceEngine {
     this.isProcessingCommand = true;
     try {
       await this.onTranscriptHandler(transcript);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to process voice command.';
+      this.state = 'ERROR';
+      this.errorMessage = msg;
+      this.addLog('status', msg);
+      this.emit();
     } finally {
       this.isProcessingCommand = false;
+      if (this.state === 'PROCESSING' || this.state === 'EXECUTING') {
+        this.state = this.pendingConfirmation ? 'CONFIRMING' : 'IDLE';
+        this.emit();
+      }
     }
   }
 

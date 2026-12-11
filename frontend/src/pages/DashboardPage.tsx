@@ -9,6 +9,7 @@ import {
   HelpCircle,
   Navigation,
   Pill,
+  ScanEye,
   ShieldAlert,
   Sparkles,
   User,
@@ -44,6 +45,7 @@ import {
 
 const MODULE_ICONS: Record<DashboardModuleId, React.ReactNode> = {
   home: <Sparkles className="h-6 w-6" aria-hidden="true" />,
+  surroundings: <ScanEye className="h-6 w-6" aria-hidden="true" />,
   object_detection: <Camera className="h-6 w-6" aria-hidden="true" />,
   obstacle_detection: <ShieldAlert className="h-6 w-6" aria-hidden="true" />,
   read_text: <FileText className="h-6 w-6" aria-hidden="true" />,
@@ -187,7 +189,7 @@ export const DashboardPage: React.FC = () => {
   const memoryEntries = Object.entries(dashSnapshot.memory);
 
   return (
-    <div className="min-h-screen bg-navy-950 text-white">
+    <div className="min-h-screen bg-surface text-navy-900">
       <a
         href="#dashboard-main"
         className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:rounded-lg focus:bg-teal-600 focus:px-4 focus:py-3 focus:text-white focus:font-bold"
@@ -199,9 +201,10 @@ export const DashboardPage: React.FC = () => {
         backendHealth={backendHealth}
         backendError={backendError}
         userName={userProfile.full_name}
+        onSignOut={() => void dashboardController.handleUserInput('Exit')}
       />
 
-      <main id="dashboard-main" className="mx-auto max-w-5xl space-y-6 px-5 py-8">
+      <main id="dashboard-main" className="mx-auto max-w-6xl space-y-6 px-5 py-8">
         <VoiceStatusPanel
           state={voiceSnapshot.state}
           micPermission={voiceSnapshot.micPermission}
@@ -237,14 +240,14 @@ export const DashboardPage: React.FC = () => {
         {/* Active Module & Remembered Context */}
         <section
           aria-label="Active voice context"
-          className="rounded-2xl border-2 border-navy-700 bg-navy-900 p-6 space-y-4"
+          className="rounded-2xl border border-softblue-200 bg-white p-6 shadow-sm space-y-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p className="text-sm font-bold uppercase tracking-wider text-teal-400">
-                Phase 3 · Voice-Controlled Main Dashboard
+              <p className="text-sm font-bold uppercase tracking-wider text-teal-700">
+                Voice-Controlled Main Dashboard
               </p>
-              <h2 className="text-2xl font-bold text-white mt-1">
+              <h2 className="text-2xl font-bold text-navy-900 mt-1">
                 {activeDescriptor ? activeDescriptor.title : 'What would you like to do today?'}
               </h2>
             </div>
@@ -254,7 +257,7 @@ export const DashboardPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void dashboardController.selectModule('home')}
-                  className="min-h-[44px] rounded-xl border border-softblue-300/40 bg-navy-950 px-4 py-2 text-sm font-semibold text-white hover:border-teal-400"
+                  className="min-h-[44px] rounded-xl border border-softblue-200 bg-surface px-4 py-2 text-sm font-semibold text-navy-900 hover:border-teal-600"
                 >
                   All Features
                 </button>
@@ -262,47 +265,47 @@ export const DashboardPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void submitTextCommand('Help')}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-navy-700 bg-navy-950 px-4 py-2 text-sm font-semibold text-softblue-100 hover:border-teal-400"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-softblue-200 bg-surface px-4 py-2 text-sm font-semibold text-navy-900 hover:border-teal-600"
               >
-                <HelpCircle className="h-4 w-4" aria-hidden="true" />
+                <HelpCircle className="h-4 w-4 text-teal-700" aria-hidden="true" />
                 Hear All Commands
               </button>
             </div>
           </div>
 
           {dashSnapshot.statusNote && (
-            <p className="rounded-xl border border-teal-500/50 bg-navy-950 px-4 py-3 text-base text-teal-300">
+            <p className="rounded-xl border border-teal-500/40 bg-teal-50 px-4 py-3 text-base font-medium text-teal-900">
               {dashSnapshot.statusNote}
             </p>
           )}
 
           {memoryEntries.length > 0 && (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-semibold text-softblue-200">
+              <span className="text-sm font-semibold text-navy-700">
                 Remembered Context:
               </span>
               {memoryEntries.map(([key, value]) => (
                 <span
                   key={key}
-                  className="rounded-full border border-teal-500/50 bg-navy-950 px-3 py-1 text-sm text-white"
+                  className="rounded-full border border-teal-500/40 bg-teal-50 px-3 py-1 text-sm text-navy-900"
                 >
-                  <strong className="text-teal-400">{key.replace(/_/g, ' ')}:</strong> {value}
+                  <strong className="text-teal-800">{key.replace(/_/g, ' ')}:</strong> {value}
                 </span>
               ))}
             </div>
           )}
 
           {activeModule === 'my_profile' && (
-            <div className="rounded-xl border border-teal-500/50 bg-navy-950 p-5 space-y-3">
-              <h3 className="text-lg font-bold text-white">Verified Profile &amp; Preferences</h3>
-              <p className="text-base text-softblue-100">
-                Name: <strong className="text-white">{dashSnapshot.userProfile.full_name}</strong>
+            <div className="rounded-xl border border-teal-500/40 bg-surface p-5 space-y-3">
+              <h3 className="text-lg font-bold text-navy-900">Verified Profile &amp; Preferences</h3>
+              <p className="text-base text-navy-800">
+                Name: <strong className="text-navy-900">{dashSnapshot.userProfile.full_name}</strong>
               </p>
-              <p className="text-base text-softblue-100">
+              <p className="text-base text-navy-800">
                 Verified Mobile:{' '}
-                <strong className="text-white">{dashSnapshot.userProfile.phone_number}</strong>
+                <strong className="text-navy-900">{dashSnapshot.userProfile.phone_number}</strong>
               </p>
-              <p className="text-base text-softblue-100">
+              <p className="text-base text-navy-800">
                 Emergency Contacts:{' '}
                 {dashSnapshot.userProfile.emergency_contacts.length > 0
                   ? dashSnapshot.userProfile.emergency_contacts
@@ -310,8 +313,8 @@ export const DashboardPage: React.FC = () => {
                       .join(', ')
                   : 'None saved yet — say "Add emergency contact" to add one.'}
               </p>
-              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-navy-800">
-                <span className="text-sm font-semibold text-softblue-200">Speech Speed:</span>
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-softblue-200">
+                <span className="text-sm font-semibold text-navy-700">Speech Speed:</span>
                 {[
                   ['Slower (0.8x)', 0.8],
                   ['Normal (1.0x)', 0.96],
@@ -327,7 +330,7 @@ export const DashboardPage: React.FC = () => {
                         high_contrast: dashSnapshot.userProfile.preferences?.high_contrast ?? true,
                       })
                     }
-                    className="min-h-[40px] rounded-lg border border-navy-700 bg-navy-900 px-3 py-1 text-sm font-semibold text-softblue-100 hover:border-teal-400"
+                    className="min-h-[40px] rounded-lg border border-softblue-200 bg-white px-3 py-1 text-sm font-semibold text-navy-900 hover:border-teal-600"
                   >
                     {label}
                   </button>
@@ -339,6 +342,7 @@ export const DashboardPage: React.FC = () => {
 
         {(activeModule === 'object_detection' ||
           activeModule === 'obstacle_detection' ||
+          activeModule === 'surroundings' ||
           activeModule === 'read_text') && (
           <SmartVisionPanel
             mode={activeModule as SmartVisionMode}
@@ -407,7 +411,7 @@ export const DashboardPage: React.FC = () => {
 
         {/* Accessible 12-Intent Module Grid (supplementing voice control) */}
         <section aria-label="Assistive feature modules" className="space-y-4">
-          <h2 className="text-xl font-bold text-white">
+          <h2 className="text-xl font-bold text-navy-900">
             Voice Commands &amp; Modules (No Visual Navigation Required)
           </h2>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -420,36 +424,85 @@ export const DashboardPage: React.FC = () => {
                   type="button"
                   onClick={() => void dashboardController.selectModule(mod.id)}
                   aria-pressed={isSelected}
-                  className={`flex min-h-[136px] flex-col justify-between rounded-2xl border-2 p-5 text-left transition-colors ${
+                  className={`flex min-h-[136px] flex-col justify-between rounded-2xl border-2 p-5 text-left shadow-sm transition-colors ${
                     isSelected
-                      ? 'border-teal-400 bg-navy-800'
+                      ? 'border-teal-600 bg-teal-50'
                       : isEmergency
-                        ? 'border-red-400/60 bg-navy-900 hover:border-red-300'
-                        : 'border-navy-700 bg-navy-900 hover:border-teal-400'
+                        ? 'border-red-300 bg-white hover:border-red-500'
+                        : 'border-softblue-200 bg-white hover:border-teal-600'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span
                       className={`inline-flex h-11 w-11 items-center justify-center rounded-xl ${
-                        isEmergency ? 'bg-red-950 text-red-200' : 'bg-navy-950 text-teal-400'
+                        isEmergency ? 'bg-red-50 text-red-700' : 'bg-navy-900 text-teal-400'
                       }`}
                     >
                       {MODULE_ICONS[mod.id]}
                     </span>
-                    <span className="rounded-full border border-navy-700 bg-navy-950 px-3 py-1 text-xs font-semibold text-softblue-200">
+                    <span className="rounded-full border border-softblue-200 bg-surface px-3 py-1 text-xs font-semibold text-navy-800">
                       {mod.phaseStatus}
                     </span>
                   </div>
                   <div className="mt-3">
-                    <p className="text-lg font-bold text-white">{mod.title}</p>
-                    <p className="mt-1 text-sm text-softblue-200">{mod.description}</p>
-                    <p className="mt-2 text-xs font-semibold text-teal-400">
+                    <p className="text-lg font-bold text-navy-900">{mod.title}</p>
+                    <p className="mt-1 text-sm text-navy-700">{mod.description}</p>
+                    <p className="mt-2 text-xs font-bold text-teal-700">
                       Say: “{mod.sampleVoiceCommand}”
                     </p>
                   </div>
                 </button>
               );
             })}
+          </div>
+        </section>
+
+        {/* Overview Summary Cards: Recent Activities & Reminders */}
+        <section aria-label="Recent activities and reminders summary" className="grid gap-5 md:grid-cols-2">
+          <div className="rounded-2xl border border-softblue-200 bg-white p-6 shadow-sm space-y-3">
+            <h2 className="text-lg font-bold text-navy-900">Recent Voice Activities</h2>
+            {voiceSnapshot.logs.length === 0 ? (
+              <p className="text-sm text-navy-700">
+                No recent voice interactions recorded in this session yet.
+              </p>
+            ) : (
+              <ul className="space-y-2 text-sm text-navy-800">
+                {voiceSnapshot.logs.slice(-4).reverse().map((item) => (
+                  <li
+                    key={item.id}
+                    className="flex items-start justify-between gap-3 rounded-xl border border-softblue-200 bg-surface px-3.5 py-2"
+                  >
+                    <span className="line-clamp-2">{item.text}</span>
+                    <span className="shrink-0 text-xs font-semibold text-teal-700">
+                      {item.timestamp}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="rounded-2xl border border-softblue-200 bg-white p-6 shadow-sm space-y-3">
+            <h2 className="text-lg font-bold text-navy-900">Upcoming Medicine Reminders</h2>
+            {dashSnapshot.reminders.length === 0 ? (
+              <p className="text-sm text-navy-700">
+                No medicine reminders scheduled yet. Say “Remind me to take my medicine at 9 AM”.
+              </p>
+            ) : (
+              <ul className="space-y-2 text-sm text-navy-800">
+                {dashSnapshot.reminders.slice(0, 4).map((rem) => (
+                  <li
+                    key={rem.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-softblue-200 bg-surface px-3.5 py-2"
+                  >
+                    <span className="font-bold text-navy-900">{rem.medicine_name}</span>
+                    <span className="text-xs font-semibold text-teal-700">
+                      {rem.reminder_time} · {rem.frequency}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </section>
 

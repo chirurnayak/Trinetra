@@ -7,6 +7,7 @@ from app.ai.yolo_detector import (
     VisionDetector,
     analyze_objects_from_bytes,
     analyze_obstacles_from_bytes,
+    analyze_surroundings_from_bytes,
     get_vision_detector,
     is_yolo_runtime_available,
 )
@@ -15,6 +16,7 @@ from app.models.vision import (
     ObjectDetectionResponse,
     ObstacleDetectionResponse,
     OcrResponse,
+    SurroundingsAnalysisResponse,
     VisionCapabilitiesResponse,
 )
 
@@ -79,6 +81,16 @@ async def detect_obstacles(
     """Analyze a camera frame for nearby forward-path obstacles."""
     image_bytes = await _read_validated_image(image)
     return analyze_obstacles_from_bytes(image_bytes, detector)
+
+
+@router.post("/surroundings", response_model=SurroundingsAnalysisResponse)
+async def analyze_surroundings(
+    image: UploadFile = File(...),
+    detector: VisionDetector = Depends(_detector_dep),
+) -> SurroundingsAnalysisResponse:
+    """Describe multiple visible objects and spatial layout of the user's surroundings."""
+    image_bytes = await _read_validated_image(image)
+    return analyze_surroundings_from_bytes(image_bytes, detector)
 
 
 @router.post("/ocr", response_model=OcrResponse)

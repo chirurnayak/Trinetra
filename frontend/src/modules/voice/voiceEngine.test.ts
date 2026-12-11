@@ -225,4 +225,41 @@ describe('Trinetra Centralized Voice Engine', () => {
     expect(engine.getSnapshot().pendingConfirmation?.isSecurityConfirmation).toBe(true);
     expect(spokenMessages.some((m) => m.includes('Do you need emergency assistance?'))).toBe(true);
   });
+
+  it('dispatches transcript captured by speakAndListen and never remains stuck on PROCESSING', async () => {
+    const mockInst = createMockRecognitionInstance();
+    const recognition = new SpeechRecognitionController(() => mockInst);
+    const tts = new TextToSpeechController(false);
+    vi.spyOn(tts, 'speak').mockResolvedValue({ interrupted: false, engineUsed: 'browser_speech_synthesis' });
+
+    const engine = new VoiceEngine({
+      recognitionController: recognition,
+      ttsController: tts,
+      postSpeechGuardMs: 0,
+    });
+    await engine.unlockAudioAndMic();
+
+    const received: string[] = [];
+    engine.setTranscriptHandler(async (text) => {
+      received.push(text);
+    });
+
+    const promise = engine.speakAndListen('Please tell me your full name.');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(engine.getSnapshot().state).toBe('LISTENING');
+
+    mockInst.emitSpeechResult('Priya Nair', true, 0.96);
+    await promise;
+
+    expect(received).toEqual(['Priya Nair']);
+    expect(engine.getSnapshot().state).toBe('IDLE');
+
+    // Error during transcript handling transitions to ERROR rather than hanging on PROCESSING
+    engine.setTranscriptHandler(async () => {
+      throw new Error('Simulated backend failure');
+    });
+    await engine.submitManualText('Trigger failure');
+    expect(engine.getSnapshot().state).toBe('ERROR');
+    expect(engine.getSnapshot().errorMessage).toBe('Simulated backend failure');
+  });
 });

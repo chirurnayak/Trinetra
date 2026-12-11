@@ -49,6 +49,14 @@ export interface OcrResponse {
   confidence_note?: string | null;
 }
 
+export interface SurroundingsAnalysisResponse {
+  detections: DetectedObject[];
+  environment_summary: string;
+  spoken_description: string;
+  model_name: string;
+  distance_estimation_supported: boolean;
+}
+
 export interface VisionCapabilitiesResponse {
   yolo_available: boolean;
   yolo_model_path: string;

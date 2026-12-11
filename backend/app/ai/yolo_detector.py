@@ -19,6 +19,7 @@ from app.models.vision import (
     ObstacleWarning,
     ProximityLevel,
     RelativeDirection,
+    SurroundingsAnalysisResponse,
 )
 
 logger = logging.getLogger(__name__)
@@ -285,3 +286,49 @@ def analyze_obstacles_from_bytes(image_bytes: bytes, detector: VisionDetector) -
     """Run obstacle detection and build cautious audio warning."""
     detections = detector.detect_image(image_bytes)
     return build_obstacle_response(detections, model_name=detector.model_name)
+
+
+def analyze_surroundings_from_bytes(
+    image_bytes: bytes,
+    detector: VisionDetector,
+) -> SurroundingsAnalysisResponse:
+    """Analyze multiple visible objects and speak a concise surroundings description."""
+    detections = detector.detect_image(image_bytes)
+    if not detections:
+        summary = "No recognizable objects were clearly visible in the current camera frame."
+        return SurroundingsAnalysisResponse(
+            detections=[],
+            environment_summary=summary,
+            spoken_description=f"{summary} Try panning the camera slowly and ask again.",
+            model_name=detector.model_name,
+            distance_estimation_supported=False,
+        )
+
+    ordered = sorted(detections, key=lambda d: d.confidence, reverse=True)[:6]
+    phrases = [
+        f"{_article_for(item.label)} {item.label} {_format_direction_phrase(item.direction)}"
+        for item in ordered
+    ]
+    if len(phrases) == 1:
+        joined = phrases[0]
+    elif len(phrases) == 2:
+        joined = f"{phrases[0]} and {phrases[1]}"
+    else:
+        joined = ", ".join(phrases[:-1]) + f", and {phrases[-1]}"
+
+    labels_set = {d.label.lower() for d in ordered}
+    if labels_set & {"chair", "couch", "sofa", "bed", "dining table", "tv", "laptop"}:
+        env = "Indoor room scene detected."
+    elif labels_set & {"car", "bus", "truck", "bicycle", "motorcycle", "traffic light"}:
+        env = "Outdoor or roadside scene detected."
+    else:
+        env = f"Detected {len(ordered)} visible element(s) in view."
+
+    spoken = f"{env} I can identify {joined}. Exact distances are not measured."
+    return SurroundingsAnalysisResponse(
+        detections=ordered,
+        environment_summary=env,
+        spoken_description=spoken,
+        model_name=detector.model_name,
+        distance_estimation_supported=False,
+    )

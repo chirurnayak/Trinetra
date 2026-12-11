@@ -16,7 +16,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   if (!controllerRef.current) {
     controllerRef.current = new AuthWorkflowController(engine, {
       deferGreetingToDashboard: true,
-      directAccess: true,
+      directAccess: false,
     });
   }
 

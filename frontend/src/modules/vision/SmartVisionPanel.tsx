@@ -10,6 +10,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import {
+  analyzeSurroundingsInImage,
   detectObjectsInImage,
   detectObstaclesInImage,
   extractTextFromImage,
@@ -19,11 +20,16 @@ import type {
   ObjectDetectionResponse,
   ObstacleDetectionResponse,
   OcrResponse,
+  SurroundingsAnalysisResponse,
   VisionCapabilitiesResponse,
 } from '../../types/vision';
 import { CameraController, type CameraPermissionState } from './cameraCapture';
 
-export type SmartVisionMode = 'object_detection' | 'obstacle_detection' | 'read_text';
+export type SmartVisionMode =
+  | 'object_detection'
+  | 'obstacle_detection'
+  | 'surroundings'
+  | 'read_text';
 
 interface SmartVisionPanelProps {
   mode: SmartVisionMode;
@@ -48,6 +54,7 @@ export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
 
   const [objectResult, setObjectResult] = useState<ObjectDetectionResponse | null>(null);
   const [obstacleResult, setObstacleResult] = useState<ObstacleDetectionResponse | null>(null);
+  const [surroundingsResult, setSurroundingsResult] = useState<SurroundingsAnalysisResponse | null>(null);
   const [ocrResult, setOcrResult] = useState<OcrResponse | null>(null);
 
   useEffect(() => {
@@ -95,19 +102,29 @@ export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
         const res = await detectObjectsInImage(blob);
         setObjectResult(res);
         setObstacleResult(null);
+        setSurroundingsResult(null);
         setOcrResult(null);
         await onSpeakResult(res.spoken_summary);
       } else if (mode === 'obstacle_detection') {
         const res = await detectObstaclesInImage(blob);
         setObstacleResult(res);
         setObjectResult(null);
+        setSurroundingsResult(null);
         setOcrResult(null);
         await onSpeakResult(res.spoken_warning);
+      } else if (mode === 'surroundings') {
+        const res = await analyzeSurroundingsInImage(blob);
+        setSurroundingsResult(res);
+        setObjectResult(null);
+        setObstacleResult(null);
+        setOcrResult(null);
+        await onSpeakResult(res.spoken_description);
       } else {
         const res = await extractTextFromImage(blob);
         setOcrResult(res);
         setObjectResult(null);
         setObstacleResult(null);
+        setSurroundingsResult(null);
         await onSpeakResult(res.spoken_text);
       }
     } catch (err) {
@@ -157,12 +174,14 @@ export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
       ? 'YOLO Object Detection'
       : mode === 'obstacle_detection'
         ? 'Path Obstacle Awareness'
-        : 'Document & Signboard Reader (OCR)';
+        : mode === 'surroundings'
+          ? 'Surroundings Scene Description'
+          : 'Document & Signboard Reader (OCR)';
 
   return (
     <section
       aria-label={title}
-      className="rounded-2xl border-2 border-teal-500/60 bg-navy-900 p-6 shadow-xl space-y-5"
+      className="rounded-2xl border-2 border-teal-500/60 bg-navy-900 p-6 shadow-xl space-y-5 text-white"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -295,6 +314,39 @@ export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
           <p className="text-xs text-softblue-300">
             Note: Relative directions are inferred from camera framing. Distance in meters is not claimed without a depth sensor.
           </p>
+        </div>
+      )}
+
+      {surroundingsResult && (
+        <div className="rounded-xl border border-teal-500/50 bg-navy-950 p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-teal-400">
+                {surroundingsResult.environment_summary}
+              </p>
+              <p className="text-lg font-bold text-white mt-1">{surroundingsResult.spoken_description}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void onSpeakResult(surroundingsResult.spoken_description)}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-navy-700 bg-navy-900 px-3 py-1.5 text-sm font-semibold text-teal-300"
+            >
+              <Volume2 className="h-4 w-4" aria-hidden="true" />
+              Speak Again
+            </button>
+          </div>
+          {surroundingsResult.detections.length > 0 && (
+            <ul className="grid gap-2 sm:grid-cols-2">
+              {surroundingsResult.detections.map((det, idx) => (
+                <li
+                  key={`${det.label}-${idx}`}
+                  className="rounded-lg border border-navy-800 bg-navy-900 px-3 py-2 text-sm text-softblue-100"
+                >
+                  <strong className="text-white capitalize">{det.label}</strong> — {det.direction} ({Math.round(det.confidence * 100)}%)
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 

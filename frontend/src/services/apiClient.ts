@@ -25,6 +25,7 @@ import type {
   ObjectDetectionResponse,
   ObstacleDetectionResponse,
   OcrResponse,
+  SurroundingsAnalysisResponse,
   VisionCapabilitiesResponse,
 } from '../types/vision';
 
@@ -114,7 +115,7 @@ const testFetchAdapter =
 
 export const httpClient = axios.create({
   baseURL: getApiBaseUrl(),
-  timeout: 20000,
+  timeout: 10000,
   adapter: testFetchAdapter ?? 'fetch',
 });
 
@@ -212,13 +213,17 @@ export async function requestIntentParse(params: {
   history?: ConversationTurnPayload[];
   memory?: Record<string, string>;
 }): Promise<BackendIntentResponse> {
-  const { data } = await httpClient.post<BackendIntentResponse>('/voice/intent', {
-    transcript: params.transcript,
-    context: params.context,
-    expected_type: params.expectedType,
-    history: params.history ?? [],
-    memory: params.memory ?? {},
-  });
+  const { data } = await httpClient.post<BackendIntentResponse>(
+    '/voice/intent',
+    {
+      transcript: params.transcript,
+      context: params.context,
+      expected_type: params.expectedType,
+      history: params.history ?? [],
+      memory: params.memory ?? {},
+    },
+    { timeout: 3500 },
+  );
   return data;
 }
 
@@ -227,28 +232,27 @@ export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
   return data;
 }
 
-export async function registerUserProfile(
-  idToken: string,
-  payload: { full_name: string; emergency_contact?: EmergencyContact | null },
-): Promise<UserProfile> {
+export async function registerUserProfile(payload: {
+  full_name: string;
+  phone_number: string;
+  emergency_contact?: EmergencyContact | null;
+}): Promise<UserProfile> {
   try {
-    const { data } = await httpClient.post<UserProfile>('/auth/register', payload, {
-      headers: authHeaders(idToken),
-    });
+    const { data } = await httpClient.post<UserProfile>('/auth/register', payload);
     return data;
   } catch (err) {
     throw new Error(extractAxiosErrorMessage(err, 'Registration failed'));
   }
 }
 
-export async function loginUserProfile(idToken: string): Promise<UserProfile> {
+export async function loginUserProfile(phoneNumber: string): Promise<UserProfile> {
   try {
-    const { data } = await httpClient.post<UserProfile>('/auth/login', undefined, {
-      headers: authHeaders(idToken),
+    const { data } = await httpClient.post<UserProfile>('/auth/login', {
+      phone_number: phoneNumber,
     });
     return data;
   } catch (err) {
-    throw new Error(extractAxiosErrorMessage(err, 'Login failed'));
+    throw new Error(extractAxiosErrorMessage(err, 'Profile lookup failed'));
   }
 }
 
@@ -315,6 +319,10 @@ export function detectObjectsInImage(imageBlob: Blob): Promise<ObjectDetectionRe
 
 export function detectObstaclesInImage(imageBlob: Blob): Promise<ObstacleDetectionResponse> {
   return postVisionImage<ObstacleDetectionResponse>('/vision/detect-obstacles', imageBlob);
+}
+
+export function analyzeSurroundingsInImage(imageBlob: Blob): Promise<SurroundingsAnalysisResponse> {
+  return postVisionImage<SurroundingsAnalysisResponse>('/vision/surroundings', imageBlob);
 }
 
 export function extractTextFromImage(imageBlob: Blob): Promise<OcrResponse> {

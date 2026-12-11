@@ -67,6 +67,16 @@ class OcrResponse(BaseModel):
     confidence_note: Optional[str] = None
 
 
+class SurroundingsAnalysisResponse(BaseModel):
+    """Concise spatial surroundings summary built strictly from detected scene objects."""
+
+    detections: List[DetectedObject] = Field(default_factory=list)
+    environment_summary: str
+    spoken_description: str
+    model_name: str
+    distance_estimation_supported: bool = False
+
+
 class VisionCapabilitiesResponse(BaseModel):
     """Reports availability of YOLO object detection and Cloud Vision OCR."""
 

@@ -3,8 +3,19 @@ export type VoiceState =
   | 'SPEAKING'
   | 'LISTENING'
   | 'PROCESSING'
+  | 'EXECUTING'
   | 'CONFIRMING'
   | 'ERROR';
+
+export type SupportedLanguage = 'en-IN' | 'kn-IN' | 'hi-IN';
+
+export type CommandPriorityCategory =
+  | 'GLOBAL_NAVIGATION'
+  | 'MODULE_COMMAND'
+  | 'GENERAL_QUESTION'
+  | 'EMERGENCY'
+  | 'STOP_OR_CANCEL'
+  | 'UNKNOWN';
 
 export type MicPermissionState =
   | 'unknown'
@@ -22,6 +33,9 @@ export type TrinetraIntent =
   | 'repeat'
   | 'help'
   | 'cancel'
+  | 'go_back'
+  | 'dashboard'
+  | 'surroundings'
   | 'object_detection'
   | 'obstacle_detection'
   | 'read_text'
@@ -38,6 +52,7 @@ export type TrinetraIntent =
 
 export interface IntentResult {
   intent: TrinetraIntent;
+  category?: CommandPriorityCategory;
   confidence: number;
   entities: Record<string, string>;
   source: 'gemini' | 'rule_based' | 'local_fallback';
