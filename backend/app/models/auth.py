@@ -38,6 +38,14 @@ class RegisterUserRequest(BaseModel):
         return cleaned
 
 
+class UserPreferences(BaseModel):
+    """Accessibility & voice preferences for a Trinetra user."""
+
+    speech_rate: float = Field(default=0.96, ge=0.6, le=1.6)
+    prefer_elevenlabs: bool = True
+    high_contrast: bool = True
+
+
 class UserProfileResponse(BaseModel):
     """Stored user profile returned to authenticated frontend sessions."""
 
@@ -47,6 +55,7 @@ class UserProfileResponse(BaseModel):
     registration_timestamp: str
     last_login_at: Optional[str] = None
     emergency_contacts: List[EmergencyContact] = Field(default_factory=list)
+    preferences: UserPreferences = Field(default_factory=UserPreferences)
     auth_provider: str = "firebase_phone_otp"
 
 

@@ -6,6 +6,7 @@ import type {
   AuthFlowMode,
   AuthStep,
   EmergencyContact,
+  FirebaseConnectionStatus,
   OtpSessionStatus,
   UserProfile,
 } from '../../types/auth';
@@ -16,6 +17,7 @@ import {
   OTP_EXPIRY_MS,
   OTP_MAX_ATTEMPTS,
   OTP_RESEND_COOLDOWN_MS,
+  toFirebasePhoneAuthError,
   type PhoneAuthProviderAdapter,
 } from './firebasePhoneAuth';
 import {
@@ -40,9 +42,13 @@ export interface AuthWorkflowSnapshot {
   emergencyContact: EmergencyContact | null;
   otpStatus: OtpSessionStatus;
   firebaseWebConfigured: boolean;
+  firebaseConnection: FirebaseConnectionStatus;
   userProfile: UserProfile | null;
   statusMessage: string | null;
   errorMessage: string | null;
+  errorCode: string | null;
+  errorRetryable: boolean;
+  isOtpProcessing: boolean;
   lastPrompt: string;
 }
 
@@ -75,15 +81,20 @@ export class AuthWorkflowController {
   private idToken: string | null = null;
   private statusMessage: string | null = null;
   private errorMessage: string | null = null;
+  private errorCode: string | null = null;
+  private errorRetryable = true;
+  private isOtpProcessing = false;
   private lastPrompt = WELCOME_GREETING;
 
   private otpStatus: OtpSessionStatus = {
     sent: false,
+    verified: false,
     phoneE164: '',
     attemptsRemaining: OTP_MAX_ATTEMPTS,
     maxAttempts: OTP_MAX_ATTEMPTS,
     expiresAtMs: null,
     resendAvailableAtMs: null,
+    blockedReason: null,
   };
 
   constructor(engine: VoiceEngine, options: AuthWorkflowOptions = {}) {
@@ -126,6 +137,15 @@ export class AuthWorkflowController {
   }
 
   public getSnapshot(): AuthWorkflowSnapshot {
+    const conn = this.phoneAuth.getConnectionStatus
+      ? this.phoneAuth.getConnectionStatus()
+      : {
+          configured: this.phoneAuth.isConfigured(),
+          initialized: this.phoneAuth.isConfigured(),
+          projectId: '',
+          authDomain: '',
+        };
+
     return {
       mode: this.mode,
       step: this.step,
@@ -137,11 +157,19 @@ export class AuthWorkflowController {
       emergencyContact: this.emergencyContact,
       otpStatus: { ...this.otpStatus },
       firebaseWebConfigured: this.phoneAuth.isConfigured(),
+      firebaseConnection: conn,
       userProfile: this.userProfile,
       statusMessage: this.statusMessage,
       errorMessage: this.errorMessage,
+      errorCode: this.errorCode,
+      errorRetryable: this.errorRetryable,
+      isOtpProcessing: this.isOtpProcessing,
       lastPrompt: this.lastPrompt,
     };
+  }
+
+  public cleanupRecaptcha(): void {
+    this.phoneAuth.resetSession();
   }
 
   private async promptAndListen(prompt: string): Promise<void> {
@@ -157,7 +185,20 @@ export class AuthWorkflowController {
     this.mode = 'welcome';
     this.step = 'choose_user_type';
     this.errorMessage = null;
+    this.errorCode = null;
+    this.errorRetryable = true;
     this.statusMessage = null;
+    this.phoneAuth.resetSession();
+    this.otpStatus = {
+      sent: false,
+      verified: false,
+      phoneE164: '',
+      attemptsRemaining: OTP_MAX_ATTEMPTS,
+      maxAttempts: OTP_MAX_ATTEMPTS,
+      expiresAtMs: null,
+      resendAvailableAtMs: null,
+      blockedReason: null,
+    };
     this.engine.setPendingConfirmation(null);
     await this.promptAndListen(WELCOME_GREETING);
   }
@@ -169,6 +210,8 @@ export class AuthWorkflowController {
     this.phoneE164 = '';
     this.emergencyContact = null;
     this.errorMessage = null;
+    this.errorCode = null;
+    this.errorRetryable = true;
     this.statusMessage = 'Starting new user registration.';
     this.engine.setPendingConfirmation(null);
     await this.promptAndListen('Please tell me your full name.');
@@ -180,9 +223,32 @@ export class AuthWorkflowController {
     this.fullName = '';
     this.phoneE164 = '';
     this.errorMessage = null;
+    this.errorCode = null;
+    this.errorRetryable = true;
     this.statusMessage = 'Starting existing user login.';
     this.engine.setPendingConfirmation(null);
     await this.promptAndListen('Please tell me your registered mobile number.');
+  }
+
+  public async changePhoneNumber(): Promise<void> {
+    this.phoneAuth.resetSession();
+    this.errorMessage = null;
+    this.errorCode = null;
+    this.errorRetryable = true;
+    this.statusMessage = null;
+    this.otpStatus = {
+      sent: false,
+      verified: false,
+      phoneE164: '',
+      attemptsRemaining: OTP_MAX_ATTEMPTS,
+      maxAttempts: OTP_MAX_ATTEMPTS,
+      expiresAtMs: null,
+      resendAvailableAtMs: null,
+      blockedReason: null,
+    };
+    this.step = 'capture_phone';
+    this.engine.setPendingConfirmation(null);
+    await this.promptAndListen('Please tell me your mobile number.');
   }
 
   public async repeatCurrentPrompt(): Promise<void> {
@@ -211,6 +277,14 @@ export class AuthWorkflowController {
     if (intent.intent === 'cancel' && this.step !== 'choose_user_type') {
       this.engine.setPendingConfirmation(null);
       await this.startWelcomeFlow();
+      return;
+    }
+
+    if (
+      /\bchange\b.*\b(?:number|phone)\b|\bdifferent\s+number\b|\bnew\s+number\b/i.test(trimmed) &&
+      (this.step === 'confirm_phone' || this.step === 'capture_otp')
+    ) {
+      await this.changePhoneNumber();
       return;
     }
 
@@ -380,14 +454,19 @@ export class AuthWorkflowController {
 
   private async handleConfirmPhone(intent: string): Promise<void> {
     if (intent === 'confirm_yes') {
+      if (!this.errorRetryable && this.otpStatus.blockedReason) {
+        await this.promptAndListen(
+          `${this.errorMessage ?? 'OTP sending is blocked.'} Please say Change number to enter a different mobile number.`,
+        );
+        return;
+      }
       this.engine.setPendingConfirmation(null);
       await this.sendFirebaseOtp();
       return;
     }
     if (intent === 'confirm_no') {
       this.engine.setPendingConfirmation(null);
-      this.step = 'capture_phone';
-      await this.promptAndListen('Okay, please tell me your mobile number again.');
+      await this.changePhoneNumber();
       return;
     }
     const spokenDigits = formatPhoneDigitByDigit(this.phoneE164);
@@ -395,9 +474,29 @@ export class AuthWorkflowController {
   }
 
   public async sendFirebaseOtp(isResend = false): Promise<void> {
+    if (this.isOtpProcessing) {
+      return;
+    }
+
     if (!this.phoneE164) {
       this.errorMessage = 'Enter and confirm your mobile number before requesting an OTP.';
+      this.errorCode = 'auth/missing-phone';
+      this.errorRetryable = true;
       this.emit();
+      return;
+    }
+
+    if (
+      !this.errorRetryable &&
+      this.otpStatus.blockedReason === 'auth/billing-not-enabled' &&
+      this.otpStatus.phoneE164 === this.phoneE164
+    ) {
+      // Do not repeatedly retry OTP requests for the same number when billing is disabled.
+      const billingMsg =
+        'Real SMS verification is currently unavailable because Firebase billing is not enabled. You can use a configured Firebase test phone number for development.';
+      this.errorMessage = billingMsg;
+      this.emit();
+      await this.engine.speak(billingMsg);
       return;
     }
 
@@ -416,7 +515,9 @@ export class AuthWorkflowController {
     if (!this.phoneAuth.isConfigured()) {
       this.errorMessage =
         'Firebase Phone Authentication is not configured. Add VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN, VITE_FIREBASE_PROJECT_ID, and VITE_FIREBASE_APP_ID to frontend/.env.';
-      this.statusMessage = 'Waiting for Firebase Web SDK credentials.';
+      this.errorCode = 'auth/missing-config';
+      this.errorRetryable = false;
+      this.statusMessage = null;
       this.step = 'confirm_phone';
       this.emit();
       await this.engine.speak(
@@ -425,37 +526,74 @@ export class AuthWorkflowController {
       return;
     }
 
+    this.isOtpProcessing = true;
     this.step = 'sending_otp';
-    this.statusMessage = `Sending verification OTP to ${this.phoneE164}...`;
+    this.statusMessage = `Verifying reCAPTCHA and requesting OTP for ${this.phoneE164}...`;
     this.errorMessage = null;
+    this.errorCode = null;
+    this.errorRetryable = true;
+    this.otpStatus = {
+      ...this.otpStatus,
+      sent: false,
+      verified: false,
+      phoneE164: this.phoneE164,
+      blockedReason: null,
+    };
     this.emit();
 
+    let sendSucceeded = false;
     try {
       await this.phoneAuth.sendOtp(this.phoneE164, this.recaptchaContainerId);
+      sendSucceeded = true;
       const now = Date.now();
       this.otpStatus = {
         sent: true,
+        verified: false,
         phoneE164: this.phoneE164,
         attemptsRemaining: OTP_MAX_ATTEMPTS,
         maxAttempts: OTP_MAX_ATTEMPTS,
         expiresAtMs: now + OTP_EXPIRY_MS,
         resendAvailableAtMs: now + OTP_RESEND_COOLDOWN_MS,
+        blockedReason: null,
       };
       this.step = 'capture_otp';
-      this.statusMessage = `OTP sent to ${this.phoneE164}.`;
+      this.statusMessage = `OTP request accepted by Firebase for ${this.phoneE164}.`;
+    } catch (err) {
+      const authErr = toFirebasePhoneAuthError(err);
+      this.errorMessage = authErr.message;
+      this.errorCode = authErr.code;
+      this.errorRetryable = authErr.retryable;
+      this.statusMessage = null;
+      this.otpStatus = {
+        ...this.otpStatus,
+        sent: false,
+        verified: false,
+        phoneE164: this.phoneE164,
+        blockedReason: authErr.retryable ? null : authErr.code,
+      };
+      this.step = authErr.code === 'auth/invalid-phone-number' ? 'capture_phone' : 'confirm_phone';
+    } finally {
+      this.isOtpProcessing = false;
+      this.emit();
+    }
 
-      // Security gate: OTP entry cannot be bypassed with Spacebar.
+    if (sendSucceeded) {
       const spokenDigits = formatPhoneDigitByDigit(this.phoneE164);
       await this.promptAndListen(
         `I have sent a 6-digit verification code to ${spokenDigits}. Please tell me the 6-digit OTP.`,
       );
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to send OTP via Firebase.';
-      this.errorMessage = message;
-      this.statusMessage = null;
-      this.step = 'confirm_phone';
-      this.emit();
-      await this.promptAndListen(`${message} Say Yes to try sending the OTP again, or No to change the number.`);
+    } else if (this.errorCode === 'auth/billing-not-enabled') {
+      await this.promptAndListen(
+        'Real SMS verification is currently unavailable because Firebase billing is not enabled. You can use a configured Firebase test phone number for development.',
+      );
+    } else if (!this.errorRetryable) {
+      await this.promptAndListen(
+        `${this.errorMessage ?? 'OTP blocked.'} Say Change number to enter a different phone number.`,
+      );
+    } else {
+      await this.promptAndListen(
+        `${this.errorMessage ?? 'OTP failed.'} Say Yes to retry sending the OTP, or No to change the number.`,
+      );
     }
   }
 
@@ -489,16 +627,52 @@ export class AuthWorkflowController {
       return;
     }
 
+    if (this.isOtpProcessing) {
+      return;
+    }
+
+    this.isOtpProcessing = true;
     this.statusMessage = `Verifying OTP ${formatOtpDigitByDigit(code)}...`;
     this.emit();
 
+    let verifySucceeded = false;
     try {
       const verified = await this.phoneAuth.verifyOtp(code);
+      verifySucceeded = true;
       this.idToken = verified.idToken;
       this.phoneE164 = verified.phoneNumber || this.phoneE164;
+      this.otpStatus = {
+        ...this.otpStatus,
+        verified: true,
+      };
       this.statusMessage = 'Phone number verified with Firebase.';
       this.errorMessage = null;
+      this.errorCode = null;
+      this.errorRetryable = true;
+    } catch (err) {
+      const authErr = toFirebasePhoneAuthError(err);
+      const nextAttempts = Math.max(0, this.otpStatus.attemptsRemaining - 1);
+      this.otpStatus = {
+        ...this.otpStatus,
+        verified: false,
+        attemptsRemaining: nextAttempts,
+        expiresAtMs:
+          authErr.code === 'auth/code-expired' ? Date.now() - 1 : this.otpStatus.expiresAtMs,
+        resendAvailableAtMs:
+          authErr.code === 'auth/code-expired' || nextAttempts <= 0
+            ? null
+            : this.otpStatus.resendAvailableAtMs,
+      };
+      this.errorMessage = authErr.message;
+      this.errorCode = authErr.code;
+      this.errorRetryable = authErr.retryable;
+      this.statusMessage = null;
+    } finally {
+      this.isOtpProcessing = false;
+      this.emit();
+    }
 
+    if (verifySucceeded) {
       if (this.mode === 'register') {
         this.step = 'ask_emergency_contact';
         await this.promptAndListen(
@@ -507,26 +681,21 @@ export class AuthWorkflowController {
       } else {
         await this.completeExistingLogin();
       }
-    } catch (err) {
-      const nextAttempts = Math.max(0, this.otpStatus.attemptsRemaining - 1);
-      this.otpStatus = {
-        ...this.otpStatus,
-        attemptsRemaining: nextAttempts,
-      };
-      const message = err instanceof Error ? err.message : 'OTP verification failed.';
-      this.errorMessage = message;
-      this.statusMessage = null;
-      this.emit();
+      return;
+    }
 
-      if (nextAttempts > 0) {
-        await this.promptAndListen(
-          `${message} You have ${nextAttempts} ${nextAttempts === 1 ? 'attempt' : 'attempts'} remaining. Please tell me the 6-digit OTP, or say Resend OTP.`,
-        );
-      } else {
-        await this.promptAndListen(
-          `${message} No attempts remain. Say Resend OTP to get a new verification code.`,
-        );
-      }
+    if (this.errorCode === 'auth/code-expired') {
+      await this.promptAndListen(
+        `${this.errorMessage} Say Resend OTP to receive a new verification code.`,
+      );
+    } else if (this.otpStatus.attemptsRemaining > 0) {
+      await this.promptAndListen(
+        `${this.errorMessage} You have ${this.otpStatus.attemptsRemaining} ${this.otpStatus.attemptsRemaining === 1 ? 'attempt' : 'attempts'} remaining. Please tell me the 6-digit OTP, or say Resend OTP.`,
+      );
+    } else {
+      await this.promptAndListen(
+        `${this.errorMessage} No attempts remain. Say Resend OTP to get a new verification code.`,
+      );
     }
   }
 
@@ -622,6 +791,14 @@ export class AuthWorkflowController {
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to save user registration.';
+      if (message.toLowerCase().includes('already exists')) {
+        this.mode = 'login';
+        await this.engine.speak(
+          'An account already exists for this verified mobile number. Signing you in instead.',
+        );
+        await this.completeExistingLogin();
+        return;
+      }
       this.errorMessage = message;
       this.statusMessage = null;
       this.step = 'ask_emergency_contact';
@@ -699,13 +876,17 @@ export class AuthWorkflowController {
     this.fullName = '';
     this.phoneE164 = '';
     this.emergencyContact = null;
+    this.errorCode = null;
+    this.errorRetryable = true;
     this.otpStatus = {
       sent: false,
+      verified: false,
       phoneE164: '',
       attemptsRemaining: OTP_MAX_ATTEMPTS,
       maxAttempts: OTP_MAX_ATTEMPTS,
       expiresAtMs: null,
       resendAvailableAtMs: null,
+      blockedReason: null,
     };
     this.bindToVoiceEngine();
     await this.startWelcomeFlow();

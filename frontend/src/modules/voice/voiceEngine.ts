@@ -48,12 +48,15 @@ export class VoiceEngine {
   private listeners = new Set<SnapshotListener>();
 
   private lastAcceptedNormalized = '';
+  private lastAcceptedPrompt = '';
   private lastAcceptedAt = 0;
   private isProcessingCommand = false;
 
   private elevenlabsConfigured = false;
   private geminiConfigured = false;
   private recommendedTtsMode: 'elevenlabs' | 'browser_speech_synthesis' = 'browser_speech_synthesis';
+  private speechRate = 0.96;
+  private preferElevenLabs = true;
 
   private readonly postSpeechGuardMs: number;
   private readonly duplicateWindowMs: number;
@@ -191,15 +194,27 @@ export class VoiceEngine {
   public isDuplicateCommand(transcript: string, now = Date.now()): boolean {
     const normalized = transcript.replace(/\s+/g, ' ').trim().toLowerCase();
     if (!normalized) return true;
+    // Allow identical answers (e.g. consecutive "Yes") whenever Trinetra has spoken a new prompt.
     if (
       normalized === this.lastAcceptedNormalized &&
+      this.lastSpokenText === this.lastAcceptedPrompt &&
       now - this.lastAcceptedAt < this.duplicateWindowMs
     ) {
       return true;
     }
     this.lastAcceptedNormalized = normalized;
+    this.lastAcceptedPrompt = this.lastSpokenText;
     this.lastAcceptedAt = now;
     return false;
+  }
+
+  public setSpeechPreferences(prefs: { rate?: number; preferElevenLabs?: boolean }): void {
+    if (typeof prefs.rate === 'number') {
+      this.speechRate = Math.max(0.6, Math.min(1.6, prefs.rate));
+    }
+    if (typeof prefs.preferElevenLabs === 'boolean') {
+      this.preferElevenLabs = prefs.preferElevenLabs;
+    }
   }
 
   public async speak(text: string, options: SpeakOptions = {}): Promise<{ interrupted: boolean }> {
@@ -217,7 +232,11 @@ export class VoiceEngine {
     this.state = 'SPEAKING';
     this.addLog('system', trimmed);
 
-    const result = await this.tts.speak(trimmed, options);
+    const result = await this.tts.speak(trimmed, {
+      rate: this.speechRate,
+      preferElevenLabs: this.preferElevenLabs,
+      ...options,
+    });
 
     if (!result.interrupted && this.state === 'SPEAKING') {
       this.state = this.pendingConfirmation ? 'CONFIRMING' : 'IDLE';

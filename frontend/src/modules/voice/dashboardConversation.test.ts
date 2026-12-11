@@ -56,13 +56,70 @@ describe('DashboardConversationController (Phase 3)', () => {
     await controller.greetAfterAuth('logged_in');
     expect(spoken[0]).toBe('Welcome back, Vikram Nair. What would you like to do today?');
 
-    // Bus booking retains route context
+    // Bus booking retains route context and executes real search + confirmation
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.includes('/bus/services')) {
+        return {
+          ok: true,
+          json: async () => [
+            {
+              id: 'svc-10',
+              driver_id: 'drv-1',
+              driver_name: 'Suresh',
+              bus_name: 'Coastal Express',
+              bus_number: 'KA-19-101',
+              source: 'Mangalore',
+              destination: 'Udupi',
+              departure_time: '08:30 AM',
+              total_seats: 30,
+              available_seats: 12,
+              fare_inr: 120,
+              active: true,
+              is_demonstration: false,
+              created_at: '2026-12-11T08:00:00Z',
+            },
+          ],
+        } as Response;
+      }
+      if (url.includes('/bus/bookings') && method === 'POST') {
+        return {
+          ok: true,
+          json: async () => ({
+            id: 'bk-10',
+            booking_code: 'TRN-889900',
+            service_id: 'svc-10',
+            passenger_user_id: 'uid-321',
+            passenger_name: 'Vikram Nair',
+            passenger_phone: '+919876543210',
+            driver_id: 'drv-1',
+            bus_name: 'Coastal Express',
+            bus_number: 'KA-19-101',
+            source: 'Mangalore',
+            destination: 'Udupi',
+            departure_time: '08:30 AM',
+            seats_booked: 1,
+            total_fare_inr: 120,
+            status: 'confirmed',
+            is_demonstration: false,
+            spoken_confirmation: 'Bus booking confirmed. Code TRN-889900.',
+            created_at: '2026-12-11T09:00:00Z',
+          }),
+        } as Response;
+      }
+      return { ok: true, json: async () => ({}) } as Response;
+    });
+
     await engine.submitManualText('Book a bus from Mangalore to Udupi');
     expect(controller.getSnapshot().activeModule).toBe('bus_booking');
     expect(controller.getSnapshot().memory.bus_source).toBe('Mangalore');
     expect(controller.getSnapshot().memory.bus_destination).toBe('Udupi');
     expect(spoken[spoken.length - 1]).toContain('Mangalore to Udupi');
     await engine.submitManualText('Yes');
+    expect(spoken[spoken.length - 1]).toContain('Coastal Express');
+    await engine.submitManualText('Yes');
+    expect(spoken[spoken.length - 1]).toContain('TRN-889900');
 
     // Navigation notes Google Maps disabled & retains destination context
     await engine.submitManualText('Navigate to Apollo Hospital');
@@ -115,6 +172,11 @@ describe('DashboardConversationController (Phase 3)', () => {
     expect(onProfileUpdated).toHaveBeenCalledTimes(1);
     expect(controller.getSnapshot().userProfile.emergency_contacts).toHaveLength(2);
     expect(spoken[spoken.length - 1]).toContain('Emergency contact Rohan Nair saved');
+
+    await engine.submitManualText('Change my preferences');
+    expect(spoken[spoken.length - 1]).toContain('slower, normal, or faster');
+    await engine.submitManualText('Slower');
+    expect(spoken[spoken.length - 1]).toContain('updated to slower');
   });
 
   it('protects emergency and exit intents with strict voice confirmations', async () => {

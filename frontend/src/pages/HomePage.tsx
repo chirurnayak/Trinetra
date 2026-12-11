@@ -69,8 +69,12 @@ export const HomePage: React.FC = () => {
     }
   }, [snapshot.micPermission, snapshot.audioUnlocked, startVoiceSession]);
 
+  const handleCleanupRecaptcha = React.useCallback(() => {
+    authController.cleanupRecaptcha();
+  }, [authController]);
+
   return (
-    <div className="min-h-screen bg-navy-950 text-white">
+    <div className="min-h-screen bg-surface text-navy-900">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:rounded-lg focus:bg-teal-600 focus:px-4 focus:py-3 focus:text-white focus:font-bold"
@@ -93,13 +97,18 @@ export const HomePage: React.FC = () => {
 
         <AuthStepPanel
           authSnapshot={authSnapshot}
+          micPermission={snapshot.micPermission}
+          voiceState={snapshot.state}
           backendFirebaseReady={backendHealth ? backendHealth.integrations.firebase : null}
           onStartNewUser={() => void authController.beginNewUserRegistration()}
           onStartExistingUser={() => void authController.beginExistingUserLogin()}
           onSubmitInput={(value) => void submitTextCommand(value)}
+          onRetryOtp={() => void authController.sendFirebaseOtp(false)}
           onResendOtp={() => void authController.sendFirebaseOtp(true)}
+          onChangePhoneNumber={() => void authController.changePhoneNumber()}
           onSignOut={() => void authController.signOut()}
           onBackToWelcome={() => void authController.startWelcomeFlow()}
+          onCleanupRecaptcha={handleCleanupRecaptcha}
         />
 
         <AccessibleCommandBar
@@ -119,15 +128,15 @@ export const HomePage: React.FC = () => {
         <div className="grid gap-6 md:grid-cols-2">
           <section
             aria-label="Keyboard and accessibility guide"
-            className="rounded-2xl border border-navy-700 bg-navy-900 p-6 space-y-3"
+            className="rounded-2xl border border-softblue-200 bg-white p-6 shadow-sm space-y-3"
           >
-            <div className="flex items-center gap-2 text-teal-400">
+            <div className="flex items-center gap-2 text-teal-700">
               <Keyboard className="h-5 w-5" aria-hidden="true" />
-              <h2 className="text-lg font-bold text-white">Voice &amp; Spacebar Shortcut</h2>
+              <h2 className="text-lg font-bold text-navy-900">Voice &amp; Spacebar Shortcut</h2>
             </div>
-            <ul className="space-y-2 text-base text-softblue-100 list-disc pl-5">
+            <ul className="space-y-2 text-base text-navy-700 list-disc pl-5">
               <li>
-                Press <kbd className="rounded bg-navy-950 px-2 py-0.5 border border-navy-700 text-white">Spacebar</kbd> when idle to start listening, or while Trinetra speaks to interrupt and reply.
+                Press <kbd className="rounded bg-surface px-2 py-0.5 border border-softblue-200 text-navy-900">Spacebar</kbd> when idle to start listening, or while Trinetra speaks to interrupt and reply.
               </li>
               <li>
                 OTP verification and security confirmations never allow Spacebar bypass.
@@ -140,28 +149,28 @@ export const HomePage: React.FC = () => {
 
           <section
             aria-label="Platform capabilities and phase status"
-            className="rounded-2xl border border-navy-700 bg-navy-900 p-6 space-y-3"
+            className="rounded-2xl border border-softblue-200 bg-white p-6 shadow-sm space-y-3"
           >
-            <div className="flex items-center gap-2 text-teal-400">
+            <div className="flex items-center gap-2 text-teal-700">
               <ShieldCheck className="h-5 w-5" aria-hidden="true" />
-              <h2 className="text-lg font-bold text-white">Platform Integration Status</h2>
+              <h2 className="text-lg font-bold text-navy-900">Platform Integration Status</h2>
             </div>
             <dl className="space-y-2 text-base">
-              <div className="flex justify-between gap-2 border-b border-navy-800 pb-2">
-                <dt className="text-softblue-200">Centralized Voice Engine</dt>
-                <dd className="font-semibold text-teal-400">Active (Phase 1)</dd>
+              <div className="flex justify-between gap-2 border-b border-softblue-200 pb-2">
+                <dt className="text-navy-700">Centralized Voice Engine</dt>
+                <dd className="font-semibold text-teal-700">Active</dd>
               </div>
-              <div className="flex justify-between gap-2 border-b border-navy-800 pb-2">
-                <dt className="text-softblue-200">Voice Auth &amp; OTP Flow</dt>
-                <dd className="font-semibold text-teal-400">Active (Phase 2)</dd>
+              <div className="flex justify-between gap-2 border-b border-softblue-200 pb-2">
+                <dt className="text-navy-700">Voice Auth &amp; Firebase OTP</dt>
+                <dd className="font-semibold text-teal-700">Active</dd>
               </div>
-              <div className="flex justify-between gap-2 border-b border-navy-800 pb-2">
-                <dt className="text-softblue-200">Voice Main Dashboard</dt>
-                <dd className="font-semibold text-teal-400">Active (Phase 3)</dd>
+              <div className="flex justify-between gap-2 border-b border-softblue-200 pb-2">
+                <dt className="text-navy-700">Smart Vision &amp; Healthcare</dt>
+                <dd className="font-semibold text-teal-700">Active</dd>
               </div>
               <div className="flex justify-between gap-2">
-                <dt className="text-softblue-200">Next Phase</dt>
-                <dd className="font-semibold text-softblue-300">Phase 4: Smart Vision &amp; OCR</dd>
+                <dt className="text-navy-700">Emergency SOS, GPS &amp; Bus</dt>
+                <dd className="font-semibold text-teal-700">Active</dd>
               </div>
             </dl>
           </section>

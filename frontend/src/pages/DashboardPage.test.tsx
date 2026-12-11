@@ -34,13 +34,21 @@ describe('DashboardPage Accessible Voice UI (Phase 3)', () => {
       emergencyContact: null,
       otpStatus: {
         sent: false,
+        verified: false,
         phoneE164: '',
         attemptsRemaining: 3,
         maxAttempts: 3,
         expiresAtMs: null,
         resendAvailableAtMs: null,
+        blockedReason: null,
       },
       firebaseWebConfigured: false,
+      firebaseConnection: {
+        configured: false,
+        initialized: false,
+        projectId: '',
+        authDomain: '',
+      },
       userProfile: {
         user_id: 'uid-meera',
         full_name: 'Meera Iyer',
@@ -52,6 +60,9 @@ describe('DashboardPage Accessible Voice UI (Phase 3)', () => {
       },
       statusMessage: null,
       errorMessage: null,
+      errorCode: null,
+      errorRetryable: true,
+      isOtpProcessing: false,
       lastPrompt: '',
     };
 

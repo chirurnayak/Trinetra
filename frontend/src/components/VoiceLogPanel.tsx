@@ -11,15 +11,15 @@ export const VoiceLogPanel: React.FC<VoiceLogPanelProps> = ({ logs, onClear }) =
   return (
     <section
       aria-label="Conversation transcript log"
-      className="rounded-2xl border border-navy-700 bg-navy-900 p-6 shadow-lg"
+      className="rounded-2xl border border-softblue-200 bg-white p-6 shadow-sm"
     >
       <div className="flex items-center justify-between gap-4 mb-4">
-        <h2 className="text-xl font-bold text-white">Conversation Transcript</h2>
+        <h2 className="text-xl font-bold text-navy-900">Conversation Transcript</h2>
         {logs.length > 0 && (
           <button
             type="button"
             onClick={onClear}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-navy-700 bg-navy-950 px-4 py-2 text-sm font-medium text-softblue-200 hover:text-white hover:border-softblue-300"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-softblue-200 bg-surface px-4 py-2 text-sm font-medium text-navy-800 hover:border-teal-600"
           >
             <Trash2 className="h-4 w-4" aria-hidden="true" />
             Clear Log
@@ -28,8 +28,8 @@ export const VoiceLogPanel: React.FC<VoiceLogPanelProps> = ({ logs, onClear }) =
       </div>
 
       {logs.length === 0 ? (
-        <p className="text-base text-softblue-200">
-          No conversation turns yet. Press <kbd className="rounded bg-navy-950 px-2 py-1 border border-navy-700 text-white">Spacebar</kbd> or select <strong>Start Trinetra Voice Assistant</strong> to begin.
+        <p className="text-base text-navy-700">
+          No conversation turns yet. Press <kbd className="rounded bg-surface px-2 py-1 border border-softblue-200 text-navy-900">Spacebar</kbd> or select <strong>Start Trinetra Voice Assistant</strong> to begin.
         </p>
       ) : (
         <ul className="space-y-3 max-h-80 overflow-y-auto pr-1" aria-live="polite">
@@ -41,19 +41,19 @@ export const VoiceLogPanel: React.FC<VoiceLogPanelProps> = ({ logs, onClear }) =
                 key={entry.id}
                 className={`rounded-xl p-3.5 border ${
                   isSystem
-                    ? 'border-teal-500/40 bg-navy-950'
+                    ? 'border-teal-500/30 bg-teal-50/50'
                     : isUser
-                      ? 'border-softblue-300/40 bg-navy-800/80'
-                      : 'border-navy-700 bg-navy-950/50'
+                      ? 'border-softblue-200 bg-surface'
+                      : 'border-softblue-200 bg-white'
                 }`}
               >
-                <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-softblue-300">
+                <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-teal-700">
                   <span>
                     {isSystem ? 'Trinetra' : isUser ? 'You' : 'Engine Status'}
                   </span>
-                  <span>{entry.timestamp}</span>
+                  <span className="text-navy-600">{entry.timestamp}</span>
                 </div>
-                <p className="mt-1 text-base text-white">{entry.text}</p>
+                <p className="mt-1 text-base text-navy-900">{entry.text}</p>
               </li>
             );
           })}

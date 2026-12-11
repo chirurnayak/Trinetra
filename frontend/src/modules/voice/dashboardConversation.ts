@@ -1,12 +1,17 @@
 import {
   addEmergencyContact,
+  createBusBooking,
   createMedicineReminder,
   deleteMedicineReminder,
   listMedicineReminders,
+  planNavigationRoute,
+  searchBusServices,
+  searchNavigationDestinations,
   triggerEmergencySos,
+  updateUserPreferences,
   type ConversationTurnPayload,
 } from '../../services/apiClient';
-import type { EmergencyContact, UserProfile } from '../../types/auth';
+import type { EmergencyContact, UserPreferences, UserProfile } from '../../types/auth';
 import type { EmergencySosRecord } from '../../types/emergency';
 import type { MedicineReminder, ReminderFrequency } from '../../types/healthcare';
 import type { TrinetraIntent } from '../../types/voice';
@@ -101,17 +106,17 @@ export const DASHBOARD_MODULES: DashboardModuleDescriptor[] = [
   },
   {
     id: 'navigation',
-    title: 'GPS Status',
-    description: 'Live device GPS is dedicated to Emergency SOS response (Google Maps disabled).',
-    sampleVoiceCommand: 'Emergency',
-    phaseStatus: 'Emergency Only',
+    title: 'Navigation',
+    description: 'GPS destination search and voice-guided route directions.',
+    sampleVoiceCommand: 'Navigate to the nearest hospital',
+    phaseStatus: 'Active',
   },
   {
     id: 'bus_booking',
     title: 'Bus Booking',
     description: 'Search and book bus routes using voice.',
     sampleVoiceCommand: 'Book a bus from Mangalore to Udupi',
-    phaseStatus: 'Phase 8',
+    phaseStatus: 'Active',
   },
   {
     id: 'my_profile',
@@ -122,7 +127,12 @@ export const DASHBOARD_MODULES: DashboardModuleDescriptor[] = [
   },
 ];
 
-type ProfileSubStep = 'none' | 'add_contact_name' | 'add_contact_phone' | 'confirm_contact';
+type ProfileSubStep =
+  | 'none'
+  | 'add_contact_name'
+  | 'add_contact_phone'
+  | 'confirm_contact'
+  | 'change_preferences';
 
 export interface DashboardConversationSnapshot {
   activeModule: DashboardModuleId;
@@ -422,9 +432,17 @@ export class DashboardConversationController {
       return;
     }
 
+    if (moduleId === 'bus_booking') {
+      this.statusNote = 'Bus Booking active.';
+      await this.speakPromptAndListen(
+        'Bus Booking opened. You can say Book a bus from Mangalore to Udupi, or switch between Passenger and Driver mode.',
+      );
+      return;
+    }
+
     this.statusNote = `${label} selected. Ready for ${descriptor?.phaseStatus ?? 'upcoming'} execution.`;
     await this.speakPromptAndListen(
-      `${label} opened. Full execution for ${label} will be connected in ${descriptor?.phaseStatus ?? 'the next phase'}. What would you like to do next?`,
+      `${label} opened. What would you like to do next?`,
     );
   }
 
@@ -618,6 +636,30 @@ export class DashboardConversationController {
       return;
     }
 
+    if (entities.profile_action === 'change_preferences' || /\bpreference/i.test(this.history[this.history.length - 1]?.text ?? '')) {
+      this.profileSubStep = 'change_preferences';
+      await this.speakPromptAndListen(
+        'Would you like slower, normal, or faster speech speed? Please say Slower, Normal, or Faster.',
+      );
+      return;
+    }
+
+    if (/\bupdate\b.*\bphone/i.test(this.history[this.history.length - 1]?.text ?? '')) {
+      const prompt =
+        'Updating your verified mobile number requires signing out and verifying the new number with Firebase OTP. Do you want to sign out now? Please say Yes or No.';
+      this.engine.setPendingConfirmation({
+        prompt,
+        actionLabel: 'Sign out to update phone number',
+        isSecurityConfirmation: true,
+        onConfirm: async () => {
+          await this.onSignOut();
+        },
+        onCancel: async () => 'Kept your current mobile number. What would you like to do next?',
+      });
+      await this.speakPromptAndListen(prompt);
+      return;
+    }
+
     const contacts = this.userProfile.emergency_contacts;
     const contactSummary =
       contacts.length > 0
@@ -629,10 +671,61 @@ export class DashboardConversationController {
     );
   }
 
+  public async updateAccessibilityPreferences(prefs: UserPreferences): Promise<void> {
+    this.engine.setSpeechPreferences({
+      rate: prefs.speech_rate,
+      preferElevenLabs: prefs.prefer_elevenlabs,
+    });
+    const idToken = this.getIdToken();
+    if (idToken) {
+      try {
+        const updated = await updateUserPreferences(idToken, prefs);
+        this.userProfile = updated;
+        this.onProfileUpdated(updated);
+      } catch {
+        // Keep local voice preference applied even if offline
+      }
+    }
+    this.statusNote = `Speech rate set to ${prefs.speech_rate}x.`;
+    this.emit();
+  }
+
   private async handleProfileSubStep(raw: string): Promise<void> {
     if (/\bcancel\b|\bstop\b/i.test(raw)) {
       this.profileSubStep = 'none';
-      await this.speakPromptAndListen('Cancelled adding emergency contact. What would you like to do next?');
+      await this.speakPromptAndListen('Cancelled. What would you like to do next?');
+      return;
+    }
+
+    if (this.profileSubStep === 'change_preferences') {
+      let rate: number | null = null;
+      let label = 'normal';
+      if (/\bslow/i.test(raw)) {
+        rate = 0.8;
+        label = 'slower';
+      } else if (/\bfast/i.test(raw)) {
+        rate = 1.2;
+        label = 'faster';
+      } else if (/\bnormal|default|medium/i.test(raw)) {
+        rate = 0.96;
+        label = 'normal';
+      }
+
+      if (rate === null) {
+        await this.speakPromptAndListen('Please say Slower, Normal, or Faster.');
+        return;
+      }
+
+      this.profileSubStep = 'none';
+      const nextPrefs: UserPreferences = {
+        speech_rate: rate,
+        prefer_elevenlabs: this.userProfile.preferences?.prefer_elevenlabs ?? true,
+        high_contrast: this.userProfile.preferences?.high_contrast ?? true,
+      };
+      await this.updateAccessibilityPreferences(nextPrefs);
+      await this.speakPromptAndListen(
+        `Speech speed updated to ${label}. What would you like to do next?`,
+      );
       return;
     }
 
@@ -716,13 +809,79 @@ export class DashboardConversationController {
     this.memory.last_module = 'navigation';
     this.onNavigateModule?.('navigation');
 
-    if (entities.destination) {
-      this.memory.destination = entities.destination;
+    const destination = entities.destination?.trim();
+    if (!destination) {
+      this.statusNote = 'Navigation active. Say "Navigate to the nearest hospital" or choose a shortcut.';
+      await this.speakPromptAndListen(
+        'Navigation opened. Say a destination such as Navigate to the nearest hospital, railway station, or bus station.',
+      );
+      return;
     }
-    this.statusNote = 'Turn-by-turn Google Maps navigation is disabled. Live GPS is active for Emergency SOS.';
-    await this.speakPromptAndListen(
-      'Google Maps navigation is disabled. Live device GPS is dedicated to Emergency SOS response. Say Emergency if you need help, or choose another feature.',
-    );
+
+    this.memory.destination = destination;
+    this.statusNote = `Searching destinations matching "${destination}"...`;
+    this.notify();
+
+    try {
+      const gps = await getCurrentGeoCoordinates().catch(() => null);
+      const searchRes = await searchNavigationDestinations(
+        destination,
+        gps?.latitude,
+        gps?.longitude,
+      );
+
+      if (searchRes.results.length === 0) {
+        this.statusNote = `No destinations found for "${destination}".`;
+        await this.speakPromptAndListen(
+          `I could not find destinations matching ${destination}. Try saying nearest hospital, railway station, or a specific place name.`,
+        );
+        return;
+      }
+
+      const first = searchRes.results[0];
+      const topSummary = searchRes.results
+        .slice(0, 3)
+        .map(
+          (place, index) =>
+            `${index + 1}. ${place.name}${place.distance_meters ? ` (${Math.round(place.distance_meters)} meters)` : ''}`,
+        )
+        .join(', ');
+
+      this.statusNote = `Found ${searchRes.results.length} destination(s) for "${destination}". Top match: ${first.name}.`;
+      const confirmPrompt = `I found ${searchRes.results.length} option${searchRes.results.length > 1 ? 's' : ''}: ${topSummary}. Say Yes to start voice-guided directions to ${first.name}, or No to choose another option from the screen.`;
+
+      this.engine.setPendingConfirmation({
+        prompt: confirmPrompt,
+        actionLabel: `Navigate to ${first.name}`,
+        isSecurityConfirmation: false,
+        onConfirm: async () => {
+          try {
+            if (!gps) {
+              return `Selected ${first.name}, ${first.address}. Enable device GPS location in the Navigation panel to compute turn-by-turn steps.`;
+            }
+            const route = await planNavigationRoute(
+              gps.latitude,
+              gps.longitude,
+              first.latitude,
+              first.longitude,
+              first.name,
+            );
+            this.statusNote = `Route active to ${first.name} (${route.distance_text}, ${route.duration_text}).`;
+            const firstInstruction = route.steps[0]?.instruction ?? 'Proceed along the highlighted route.';
+            return `${route.summary}. First instruction: ${firstInstruction} ${route.accessibility_notice}`;
+          } catch (err) {
+            return err instanceof Error ? err.message : 'Unable to calculate route right now.';
+          }
+        },
+        onCancel: async () => `Route start cancelled. You can pick any destination in Navigation.`,
+      });
+
+      await this.speakPromptAndListen(confirmPrompt);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Navigation search failed.';
+      this.statusNote = message;
+      await this.speakPromptAndListen(`${message} What would you like to do next?`);
+    }
   }
 
   private async handleBusBookingIntent(entities: Record<string, string>): Promise<void> {
@@ -739,8 +898,41 @@ export class DashboardConversationController {
         actionLabel: `Confirm bus route: ${entities.source} to ${entities.destination}`,
         isSecurityConfirmation: false,
         onConfirm: async () => {
-          this.statusNote = `Bus route ${entities.source} → ${entities.destination} remembered for Phase 8 booking.`;
-          return `Route ${entities.source} to ${entities.destination} confirmed. Live bus search and booking will connect in Phase 8. What would you like to do next?`;
+          try {
+            const results = await searchBusServices(entities.source, entities.destination);
+            if (results.length === 0) {
+              this.statusNote = `No live bus services found for ${entities.source} → ${entities.destination}.`;
+              return `No active bus services were found from ${entities.source} to ${entities.destination}. You can load demonstration routes or register a bus in the Driver Portal.`;
+            }
+            const first = results[0];
+            this.statusNote = `Found ${results.length} bus(es) from ${entities.source} to ${entities.destination}.`;
+            const confirmBookingPrompt = `Found ${results.length} service${results.length > 1 ? 's' : ''}. ${first.bus_name} departs at ${first.departure_time} with ${first.available_seats} seats at ${first.fare_inr} rupees. Say Yes to book one seat, or No to browse all options.`;
+            this.engine.setPendingConfirmation({
+              prompt: confirmBookingPrompt,
+              actionLabel: `Book 1 seat on ${first.bus_name}`,
+              isSecurityConfirmation: false,
+              onConfirm: async () => {
+                const token = this.getIdToken();
+                if (!token) {
+                  return 'Please sign in with Firebase OTP to confirm a bus booking.';
+                }
+                const booking = await createBusBooking(token, {
+                  service_id: first.id,
+                  passenger_name: this.userProfile.full_name,
+                  seats_requested: 1,
+                });
+                this.statusNote = `Confirmed booking ${booking.booking_code}.`;
+                return booking.spoken_confirmation;
+              },
+              onCancel: async () =>
+                'Okay, you can review available buses on screen or search another route.',
+            });
+            return confirmBookingPrompt;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Bus search failed.';
+            this.statusNote = msg;
+            return `${msg} What would you like to do next?`;
+          }
         },
         onCancel: async () => {
           delete this.memory.bus_source;
@@ -753,7 +945,7 @@ export class DashboardConversationController {
     }
 
     await this.speakPromptAndListen(
-      'Bus Booking selected. You can say Book a bus from Mangalore to Udupi. Live bus availability and booking activate in Phase 8.',
+      'Bus Booking selected. You can say Book a bus from Mangalore to Udupi.',
     );
   }
 

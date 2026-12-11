@@ -1,17 +1,22 @@
 # Trinetra — AI-Powered Healthcare & Assistive Technology Platform
 
-Trinetra is a voice-first, accessible web platform designed for blind and visually impaired individuals.
+Trinetra is a voice-first, high-contrast, screen-reader-accessible platform for blind and visually impaired individuals.
 
-## Current Phase Status
+## Implemented Capabilities (Final Prototype)
 
-- **Phase 1 (Completed)**: Project setup, FastAPI backend, React/Vite/Tailwind accessible UI, centralized voice engine (`SPEAK → LISTEN → UNDERSTAND → CONFIRM → EXECUTE → SPEAK RESULT → LISTEN AGAIN`), ElevenLabs proxy + browser TTS fallback, Spacebar shortcut, and automated test suite.
-- **Phases 2–8 (Upcoming)**: Voice Registration & Firebase OTP Login, Main Voice Dashboard, Smart Vision (YOLO & OCR), Healthcare & Medicine Reminders, Emergency SOS, GPS Navigation, and Bus Booking.
+- **Centralized Voice Engine**: `SPEAK → LISTEN → UNDERSTAND → CONFIRM → EXECUTE → SPEAK RESULT → LISTEN AGAIN` state machine (`IDLE`, `SPEAKING`, `LISTENING`, `PROCESSING`, `CONFIRMING`, `ERROR`), ElevenLabs neural TTS proxy with browser synthesis fallback, mic/TTS conflict prevention, silence detection, retries, and Spacebar shortcut (never bypasses security confirmations).
+- **Voice Registration & Firebase Phone OTP Login**: Spoken name & E.164 mobile capture with digit-by-digit confirmation, Firebase SMS OTP verification, and Firestore user profile persistence.
+- **Voice-Controlled Main Dashboard**: Multi-turn context memory, Gemini + rule-based intent classification, verified profile readback, emergency contacts, and speech speed preferences.
+- **Smart Vision**: Device camera & image upload YOLO object detection (with left/front/right direction), cautious obstacle warnings, and Google Cloud Vision OCR.
+- **Healthcare & Medicine Reminders**: Packaging identification against saved prescriptions, prescription reader with verification warnings, Firestore-persisted medicine reminders with foreground spoken + browser notifications, OpenStreetMap clinic search, and provider-pending appointment requests.
+- **Emergency SOS & Live GPS**: Voice-confirmed SOS, 5-second accidental-trigger cancellation countdown, live GPS tracking (`watchPosition`), Twilio SMS dispatch with honest delivery reporting, and `tel:112` / `sms:` actions.
+- **Passenger & Driver Bus Booking**: Voice route confirmation, live Firestore seat-checked bookings & cancellations, Driver Portal (registration, routes, seat availability, passenger bookings), and clearly-labelled demonstration routes.
 
 ## Project Structure
 
 - `frontend/`: React + TypeScript + Vite + Tailwind CSS application.
-- `backend/`: Python + FastAPI REST APIs.
-- `documentation/`: Architecture and module documentation.
+- `backend/`: Python + FastAPI + Firebase Admin + Ultralytics YOLO REST API.
+- `documentation/`: Architecture, testing plan, and final prototype report.
 
 ## Running Locally
 

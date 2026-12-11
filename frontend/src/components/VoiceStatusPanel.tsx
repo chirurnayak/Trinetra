@@ -25,44 +25,44 @@ const STATE_CONFIG: Record<
   IDLE: {
     label: 'Ready',
     description: 'Press Spacebar or tap Speak to start listening.',
-    badgeClass: 'bg-navy-800 text-softblue-100 border-softblue-300/40',
-    borderClass: 'border-navy-700',
-    icon: <Radio className="h-7 w-7 text-softblue-300" aria-hidden="true" />,
+    badgeClass: 'bg-surface text-navy-900 border-softblue-200',
+    borderClass: 'border-softblue-200',
+    icon: <Radio className="h-7 w-7 text-navy-700" aria-hidden="true" />,
   },
   SPEAKING: {
     label: 'Speaking',
     description: 'Trinetra is speaking. Press Spacebar to interrupt and reply.',
-    badgeClass: 'bg-teal-700 text-white border-teal-400',
-    borderClass: 'border-teal-400',
-    icon: <Volume2 className="h-7 w-7 text-teal-400 animate-pulse" aria-hidden="true" />,
+    badgeClass: 'bg-teal-600 text-white border-teal-700',
+    borderClass: 'border-teal-500',
+    icon: <Volume2 className="h-7 w-7 text-teal-600 animate-pulse" aria-hidden="true" />,
   },
   LISTENING: {
     label: 'Listening',
     description: 'Microphone active. Speak naturally; Trinetra detects when you pause.',
-    badgeClass: 'bg-teal-600 text-white border-teal-400',
-    borderClass: 'border-teal-400 ring-2 ring-teal-400/50',
-    icon: <Mic className="h-7 w-7 text-white animate-pulse" aria-hidden="true" />,
+    badgeClass: 'bg-navy-900 text-white border-teal-500',
+    borderClass: 'border-teal-500 ring-2 ring-teal-500/30',
+    icon: <Mic className="h-7 w-7 text-teal-600 animate-pulse" aria-hidden="true" />,
   },
   PROCESSING: {
     label: 'Processing',
     description: 'Understanding your request...',
-    badgeClass: 'bg-navy-700 text-softblue-100 border-softblue-300',
+    badgeClass: 'bg-softblue-100 text-navy-900 border-softblue-300',
     borderClass: 'border-softblue-300',
-    icon: <Loader2 className="h-7 w-7 text-softblue-300 animate-spin" aria-hidden="true" />,
+    icon: <Loader2 className="h-7 w-7 text-navy-800 animate-spin" aria-hidden="true" />,
   },
   CONFIRMING: {
     label: 'Confirmation Required',
     description: 'Say Yes or No to confirm this action.',
-    badgeClass: 'bg-navy-700 text-white border-teal-400',
-    borderClass: 'border-teal-400',
-    icon: <CheckCircle2 className="h-7 w-7 text-teal-400" aria-hidden="true" />,
+    badgeClass: 'bg-teal-50 text-teal-800 border-teal-500',
+    borderClass: 'border-teal-500',
+    icon: <CheckCircle2 className="h-7 w-7 text-teal-600" aria-hidden="true" />,
   },
   ERROR: {
     label: 'Attention Needed',
     description: 'Voice input encountered an issue. Press Spacebar to retry or type below.',
-    badgeClass: 'bg-red-950 text-red-100 border-red-400',
+    badgeClass: 'bg-red-50 text-red-800 border-red-300',
     borderClass: 'border-red-400',
-    icon: <AlertTriangle className="h-7 w-7 text-red-300" aria-hidden="true" />,
+    icon: <AlertTriangle className="h-7 w-7 text-red-600" aria-hidden="true" />,
   },
 };
 
@@ -80,15 +80,15 @@ export const VoiceStatusPanel: React.FC<VoiceStatusPanelProps> = ({
   return (
     <section
       aria-label="Voice assistant status"
-      className={`rounded-2xl border-2 bg-navy-900 p-6 shadow-xl transition-colors ${cfg.borderClass}`}
+      className={`rounded-2xl border-2 bg-white p-6 shadow-sm transition-colors ${cfg.borderClass}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4">
-          <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-navy-950 border border-navy-700">
+          <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-surface border border-softblue-200">
             {cfg.icon}
           </div>
           <div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <span
                 role="status"
                 aria-live="polite"
@@ -96,17 +96,17 @@ export const VoiceStatusPanel: React.FC<VoiceStatusPanelProps> = ({
               >
                 {cfg.label}
               </span>
-              <span className="text-sm text-softblue-200">
-                Mic: <strong className="text-white capitalize">{micPermission}</strong>
+              <span className="text-sm text-navy-700">
+                Mic: <strong className="text-navy-900 capitalize">{micPermission}</strong>
               </span>
             </div>
-            <p className="mt-2 text-base text-softblue-100">{cfg.description}</p>
+            <p className="mt-2 text-base text-navy-700">{cfg.description}</p>
           </div>
         </div>
 
-        <div className="text-sm text-softblue-200 bg-navy-950/70 rounded-xl px-4 py-2 border border-navy-700">
+        <div className="text-sm text-navy-700 bg-surface rounded-xl px-4 py-2 border border-softblue-200">
           Voice Output:{' '}
-          <strong className="text-white">
+          <strong className="text-navy-900">
             {activeTtsMode === 'elevenlabs'
               ? 'ElevenLabs Neural'
               : 'Browser Speech Synthesis'}
@@ -117,29 +117,29 @@ export const VoiceStatusPanel: React.FC<VoiceStatusPanelProps> = ({
       {pendingConfirmation && (
         <div
           role="alert"
-          className="mt-5 rounded-xl border-2 border-teal-400 bg-navy-950 p-4"
+          className="mt-5 rounded-xl border-2 border-teal-500 bg-teal-50 p-4"
         >
-          <p className="text-sm font-semibold uppercase tracking-wider text-teal-400">
+          <p className="text-sm font-bold uppercase tracking-wider text-teal-800">
             {pendingConfirmation.isSecurityConfirmation
               ? 'Security Confirmation (Voice Required)'
               : 'Confirmation Pending'}
           </p>
-          <p className="mt-1 text-lg font-semibold text-white">{pendingConfirmation.actionLabel}</p>
-          <p className="mt-1 text-base text-softblue-100">{pendingConfirmation.prompt}</p>
+          <p className="mt-1 text-lg font-bold text-navy-900">{pendingConfirmation.actionLabel}</p>
+          <p className="mt-1 text-base text-navy-800">{pendingConfirmation.prompt}</p>
         </div>
       )}
 
       {interimTranscript && (
-        <div className="mt-5 rounded-xl border border-teal-500/60 bg-navy-950 p-4" aria-live="polite">
-          <p className="text-sm font-semibold text-teal-400">Hearing now:</p>
-          <p className="mt-1 text-xl font-medium text-white">“{interimTranscript}”</p>
+        <div className="mt-5 rounded-xl border border-teal-400 bg-teal-50/70 p-4" aria-live="polite">
+          <p className="text-sm font-semibold text-teal-800">Hearing now:</p>
+          <p className="mt-1 text-xl font-semibold text-navy-900">“{interimTranscript}”</p>
         </div>
       )}
 
       {lastSpokenText && !errorMessage && (
-        <div className="mt-5 rounded-xl border border-navy-700 bg-navy-950/70 p-4">
-          <p className="text-sm font-semibold text-softblue-300">Trinetra says:</p>
-          <p className="mt-1 text-lg text-white leading-relaxed">{lastSpokenText}</p>
+        <div className="mt-5 rounded-xl border border-softblue-200 bg-surface p-4">
+          <p className="text-sm font-semibold text-teal-700">Trinetra says:</p>
+          <p className="mt-1 text-lg text-navy-900 leading-relaxed">{lastSpokenText}</p>
         </div>
       )}
 
@@ -147,7 +147,7 @@ export const VoiceStatusPanel: React.FC<VoiceStatusPanelProps> = ({
         <div
           role="alert"
           aria-live="assertive"
-          className="mt-5 rounded-xl border-2 border-red-400 bg-red-950/70 p-4 text-red-100"
+          className="mt-5 rounded-xl border-2 border-red-300 bg-red-50 p-4 text-red-900"
         >
           <p className="font-bold text-base">Voice Notice</p>
           <p className="mt-1 text-base">{errorMessage}</p>

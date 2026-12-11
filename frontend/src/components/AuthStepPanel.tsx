@@ -3,7 +3,11 @@ import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  Cloud,
+  Edit3,
+  KeyRound,
   LogOut,
+  Mic,
   Phone,
   RefreshCw,
   ShieldAlert,
@@ -11,16 +15,22 @@ import {
   UserPlus,
 } from 'lucide-react';
 import type { AuthWorkflowSnapshot } from '../modules/authentication';
+import type { MicPermissionState, VoiceState } from '../types/voice';
 
 interface AuthStepPanelProps {
   authSnapshot: AuthWorkflowSnapshot;
+  micPermission: MicPermissionState;
+  voiceState: VoiceState;
   backendFirebaseReady: boolean | null;
   onStartNewUser: () => void;
   onStartExistingUser: () => void;
   onSubmitInput: (value: string) => void;
+  onRetryOtp: () => void;
   onResendOtp: () => void;
+  onChangePhoneNumber: () => void;
   onSignOut: () => void;
   onBackToWelcome: () => void;
+  onCleanupRecaptcha?: () => void;
 }
 
 function formatSeconds(msRemaining: number): string {
@@ -30,18 +40,54 @@ function formatSeconds(msRemaining: number): string {
   return `${min}:${sec.toString().padStart(2, '0')}`;
 }
 
+function getAuthStatusLabel(auth: AuthWorkflowSnapshot): string {
+  if (auth.errorCode === 'auth/billing-not-enabled') return 'SMS Blocked (Billing Disabled)';
+  if (auth.errorCode && !auth.errorRetryable) return `Blocked (${auth.errorCode})`;
+  if (auth.mode === 'authenticated') return 'Authenticated';
+  if (auth.step === 'sending_otp') return 'Requesting OTP';
+  if (auth.step === 'capture_otp') return 'Awaiting OTP';
+  if (auth.step === 'submitting') return 'Saving Profile';
+  if (auth.mode === 'register') return 'Registering';
+  if (auth.mode === 'login') return 'Logging In';
+  return 'Ready';
+}
+
+function getOtpStatusLabel(auth: AuthWorkflowSnapshot, nowMs: number): string {
+  if (auth.otpStatus.verified) return 'Verified';
+  if (auth.otpStatus.blockedReason) return `Unavailable (${auth.otpStatus.blockedReason})`;
+  if (auth.step === 'sending_otp') return 'Sending via Firebase...';
+  if (auth.otpStatus.sent) {
+    if (auth.otpStatus.expiresAtMs && nowMs > auth.otpStatus.expiresAtMs) {
+      return 'Expired — Resend Required';
+    }
+    return `Sent (${auth.otpStatus.attemptsRemaining}/${auth.otpStatus.maxAttempts} attempts left)`;
+  }
+  return 'Not Sent';
+}
+
 export const AuthStepPanel: React.FC<AuthStepPanelProps> = ({
   authSnapshot,
+  micPermission,
+  voiceState,
   backendFirebaseReady,
   onStartNewUser,
   onStartExistingUser,
   onSubmitInput,
+  onRetryOtp,
   onResendOtp,
+  onChangePhoneNumber,
   onSignOut,
   onBackToWelcome,
+  onCleanupRecaptcha,
 }) => {
   const [stepInput, setStepInput] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    return () => {
+      onCleanupRecaptcha?.();
+    };
+  }, [onCleanupRecaptcha]);
 
   useEffect(() => {
     setStepInput('');
@@ -81,6 +127,23 @@ export const AuthStepPanel: React.FC<AuthStepPanelProps> = ({
     authSnapshot.step === 'capture_emergency_name' ||
     authSnapshot.step === 'capture_emergency_phone';
 
+  const canChangePhone =
+    Boolean(authSnapshot.phoneE164) &&
+    authSnapshot.mode !== 'authenticated' &&
+    (authSnapshot.step === 'confirm_phone' ||
+      authSnapshot.step === 'capture_otp' ||
+      Boolean(authSnapshot.errorCode));
+
+  const showRetryOtp =
+    Boolean(authSnapshot.errorMessage) &&
+    authSnapshot.errorRetryable &&
+    Boolean(authSnapshot.phoneE164) &&
+    authSnapshot.step === 'confirm_phone';
+
+  const firebaseConnLabel = authSnapshot.firebaseConnection.configured
+    ? `Client Ready${authSnapshot.firebaseConnection.projectId ? ` (${authSnapshot.firebaseConnection.projectId})` : ''}`
+    : 'Client Keys Missing';
+
   return (
     <section
       aria-label="Voice registration and login workflow"
@@ -102,15 +165,72 @@ export const AuthStepPanel: React.FC<AuthStepPanelProps> = ({
           </h2>
         </div>
 
-        {authSnapshot.mode !== 'welcome' && authSnapshot.mode !== 'authenticated' && (
-          <button
-            type="button"
-            onClick={onBackToWelcome}
-            className="min-h-[44px] rounded-xl border border-navy-700 bg-navy-950 px-4 py-2 text-sm font-semibold text-softblue-200 hover:border-softblue-300 hover:text-white"
-          >
-            Start Over
-          </button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {canChangePhone && (
+            <button
+              type="button"
+              onClick={onChangePhoneNumber}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-teal-400/60 bg-navy-950 px-4 py-2 text-sm font-semibold text-teal-300 hover:bg-navy-800"
+            >
+              <Edit3 className="h-4 w-4" aria-hidden="true" />
+              Change Phone Number
+            </button>
+          )}
+
+          {authSnapshot.mode !== 'welcome' && authSnapshot.mode !== 'authenticated' && (
+            <button
+              type="button"
+              onClick={onBackToWelcome}
+              className="min-h-[44px] rounded-xl border border-navy-700 bg-navy-950 px-4 py-2 text-sm font-semibold text-softblue-200 hover:border-softblue-300 hover:text-white"
+            >
+              Start Over
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Live Diagnostics Status Grid */}
+      <div
+        aria-label="Authentication diagnostics"
+        className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 rounded-xl border border-navy-800 bg-navy-950 p-4 text-sm"
+      >
+        <div className="space-y-1">
+          <p className="text-xs font-semibold uppercase tracking-wider text-softblue-300 flex items-center gap-1.5">
+            <KeyRound className="h-3.5 w-3.5 text-teal-400" aria-hidden="true" />
+            Auth Status
+          </p>
+          <p className="font-bold text-white">{getAuthStatusLabel(authSnapshot)}</p>
+        </div>
+
+        <div className="space-y-1">
+          <p className="text-xs font-semibold uppercase tracking-wider text-softblue-300 flex items-center gap-1.5">
+            <Mic className="h-3.5 w-3.5 text-teal-400" aria-hidden="true" />
+            Microphone Status
+          </p>
+          <p className="font-bold text-white capitalize">
+            {micPermission} ({voiceState.toLowerCase()})
+          </p>
+        </div>
+
+        <div className="space-y-1">
+          <p className="text-xs font-semibold uppercase tracking-wider text-softblue-300 flex items-center gap-1.5">
+            <Phone className="h-3.5 w-3.5 text-teal-400" aria-hidden="true" />
+            OTP Status
+          </p>
+          <p className="font-bold text-white">{getOtpStatusLabel(authSnapshot, nowMs)}</p>
+        </div>
+
+        <div className="space-y-1">
+          <p className="text-xs font-semibold uppercase tracking-wider text-softblue-300 flex items-center gap-1.5">
+            <Cloud className="h-3.5 w-3.5 text-teal-400" aria-hidden="true" />
+            Firebase Connection
+          </p>
+          <p className="font-bold text-white">
+            {firebaseConnLabel}
+            {backendFirebaseReady !== null &&
+              ` · Server ${backendFirebaseReady ? 'Ready' : 'Unconfigured'}`}
+          </p>
+        </div>
       </div>
 
       {(!authSnapshot.firebaseWebConfigured || backendFirebaseReady === false) && (
@@ -120,36 +240,77 @@ export const AuthStepPanel: React.FC<AuthStepPanelProps> = ({
         >
           <p className="font-bold text-softblue-300 flex items-center gap-2">
             <ShieldAlert className="h-4 w-4" aria-hidden="true" />
-            Firebase Phone Auth &amp; Firestore Credentials Required for Live OTP
+            Firebase Configuration Notice
           </p>
           <p>
-            Voice name &amp; mobile capture steps work right away. To send real SMS OTPs and persist profiles to Firestore, add{' '}
             {!authSnapshot.firebaseWebConfigured && (
-              <code className="text-teal-400">VITE_FIREBASE_*</code>
+              <>
+                Add <code className="text-teal-400">VITE_FIREBASE_*</code> keys in{' '}
+                <code>frontend/.env</code> for Firebase Client Phone Auth.{' '}
+              </>
             )}
-            {!authSnapshot.firebaseWebConfigured && backendFirebaseReady === false && ' in frontend/.env and '}
             {backendFirebaseReady === false && (
-              <code className="text-teal-400">FIREBASE_CREDENTIALS_PATH</code>
-            )}{' '}
-            {backendFirebaseReady === false && 'in backend/.env'}.
+              <>
+                Set <code className="text-teal-400">FIREBASE_CREDENTIALS_PATH</code> (or{' '}
+                <code className="text-teal-400">FIREBASE_PROJECT_ID</code>) in{' '}
+                <code>backend/.env</code> for server-side ID token verification and Firestore persistence.
+              </>
+            )}
           </p>
         </div>
       )}
 
-      {authSnapshot.statusMessage && (
+      {authSnapshot.statusMessage && !authSnapshot.errorMessage && (
         <div className="rounded-xl border border-teal-500/50 bg-navy-950 px-4 py-3 text-base text-teal-300 flex items-center gap-2">
           <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden="true" />
           <span>{authSnapshot.statusMessage}</span>
         </div>
       )}
 
+      {/* Detailed Error Interface */}
       {authSnapshot.errorMessage && (
         <div
           role="alert"
-          className="rounded-xl border-2 border-red-400 bg-red-950/70 px-4 py-3 text-base text-red-100 flex items-start gap-2"
+          className="rounded-xl border-2 border-red-400 bg-red-950/80 p-4 text-red-100 space-y-3"
         >
-          <AlertCircle className="h-5 w-5 shrink-0 mt-0.5" aria-hidden="true" />
-          <span>{authSnapshot.errorMessage}</span>
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="h-5 w-5 shrink-0 mt-0.5 text-red-300" aria-hidden="true" />
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="font-bold text-base text-white">Authentication Issue</p>
+                {authSnapshot.errorCode && (
+                  <code className="rounded bg-navy-950 px-2 py-0.5 text-xs text-red-200 border border-red-400/50">
+                    {authSnapshot.errorCode}
+                  </code>
+                )}
+              </div>
+              <p className="text-base">{authSnapshot.errorMessage}</p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-3">
+            {showRetryOtp && (
+              <button
+                type="button"
+                disabled={authSnapshot.isOtpProcessing}
+                onClick={onRetryOtp}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-teal-600 px-4 py-2 text-sm font-bold text-white hover:bg-teal-500 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                {authSnapshot.isOtpProcessing ? 'Sending OTP...' : 'Retry OTP'}
+              </button>
+            )}
+            {canChangePhone && (
+              <button
+                type="button"
+                onClick={onChangePhoneNumber}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-white/60 bg-navy-950 px-4 py-2 text-sm font-bold text-white hover:bg-navy-800"
+              >
+                <Edit3 className="h-4 w-4" aria-hidden="true" />
+                Change Phone Number
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -193,20 +354,26 @@ export const AuthStepPanel: React.FC<AuthStepPanelProps> = ({
       )}
 
       {/* Accessible Yes / No buttons for confirmation steps */}
-      {isYesNoStep && (
+      {isYesNoStep && !(authSnapshot.step === 'confirm_phone' && !authSnapshot.errorRetryable && authSnapshot.otpStatus.blockedReason) && (
         <div className="flex flex-wrap gap-4">
           <button
             type="button"
+            disabled={authSnapshot.isOtpProcessing}
             onClick={() => onSubmitInput('Yes')}
-            className="flex min-h-[56px] flex-1 items-center justify-center gap-2 rounded-xl bg-teal-600 px-6 py-3 text-lg font-bold text-white hover:bg-teal-500 transition-colors"
+            className="flex min-h-[56px] flex-1 items-center justify-center gap-2 rounded-xl bg-teal-600 px-6 py-3 text-lg font-bold text-white hover:bg-teal-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
-            Yes, Confirm
+            {authSnapshot.isOtpProcessing
+              ? 'Sending OTP...'
+              : authSnapshot.step === 'confirm_phone'
+                ? 'Yes, Send OTP'
+                : 'Yes, Confirm'}
           </button>
           <button
             type="button"
+            disabled={authSnapshot.isOtpProcessing}
             onClick={() => onSubmitInput('No')}
-            className="flex min-h-[56px] flex-1 items-center justify-center gap-2 rounded-xl border-2 border-red-400/70 bg-navy-950 px-6 py-3 text-lg font-bold text-red-100 hover:bg-red-950/60 transition-colors"
+            className="flex min-h-[56px] flex-1 items-center justify-center gap-2 rounded-xl border-2 border-red-400/70 bg-navy-950 px-6 py-3 text-lg font-bold text-red-100 hover:bg-red-950/60 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             No, Repeat
           </button>
@@ -233,17 +400,29 @@ export const AuthStepPanel: React.FC<AuthStepPanelProps> = ({
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={onResendOtp}
-            disabled={resendWaitMs > 0}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-teal-400/60 bg-navy-900 px-4 py-2 text-sm font-semibold text-teal-300 hover:bg-navy-800 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <RefreshCw className="h-4 w-4" aria-hidden="true" />
-            {resendWaitMs > 0
-              ? `Resend OTP in ${Math.ceil(resendWaitMs / 1000)}s`
-              : 'Resend OTP'}
-          </button>
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={onResendOtp}
+              disabled={resendWaitMs > 0 || authSnapshot.isOtpProcessing}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-teal-400/60 bg-navy-900 px-4 py-2 text-sm font-semibold text-teal-300 hover:bg-navy-800 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <RefreshCw className="h-4 w-4" aria-hidden="true" />
+              {authSnapshot.isOtpProcessing
+                ? 'Sending OTP...'
+                : resendWaitMs > 0
+                  ? `Resend OTP in ${Math.ceil(resendWaitMs / 1000)}s`
+                  : 'Resend OTP'}
+            </button>
+            <button
+              type="button"
+              onClick={onChangePhoneNumber}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-navy-700 bg-navy-900 px-4 py-2 text-sm font-semibold text-softblue-200 hover:text-white"
+            >
+              <Edit3 className="h-4 w-4" aria-hidden="true" />
+              Change Phone Number
+            </button>
+          </div>
         </div>
       )}
 
@@ -281,9 +460,10 @@ export const AuthStepPanel: React.FC<AuthStepPanelProps> = ({
             />
             <button
               type="submit"
-              className="min-h-[52px] rounded-xl bg-teal-600 px-6 py-3 text-base font-bold text-white hover:bg-teal-500 transition-colors"
+              disabled={authSnapshot.isOtpProcessing}
+              className="min-h-[52px] rounded-xl bg-teal-600 px-6 py-3 text-base font-bold text-white hover:bg-teal-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
-              Submit
+              {authSnapshot.isOtpProcessing ? 'Processing...' : 'Submit'}
             </button>
           </div>
         </form>
@@ -315,7 +495,7 @@ export const AuthStepPanel: React.FC<AuthStepPanelProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-softblue-200">
-              Authenticated via Firebase Phone OTP. Phase 3 will unlock full voice dashboard commands.
+              Authenticated via Firebase Phone OTP. Opening dashboard...
             </p>
             <button
               type="button"

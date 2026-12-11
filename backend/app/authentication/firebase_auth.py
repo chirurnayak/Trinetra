@@ -3,6 +3,7 @@
 import logging
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 import firebase_admin
@@ -14,6 +15,9 @@ from app.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = BACKEND_DIR.parent
+
 
 @dataclass(frozen=True)
 class AuthenticatedUser:
@@ -24,29 +28,52 @@ class AuthenticatedUser:
     claims: Dict[str, Any]
 
 
+def resolve_firebase_credentials_path(settings: Settings) -> Optional[Path]:
+    """Resolve FIREBASE_CREDENTIALS_PATH or GOOGLE_APPLICATION_CREDENTIALS safely."""
+    raw = settings.firebase_credentials_path.strip() or os.environ.get(
+        "GOOGLE_APPLICATION_CREDENTIALS", ""
+    ).strip()
+    if not raw:
+        return None
+
+    candidate = Path(raw)
+    if candidate.is_file():
+        return candidate.resolve()
+
+    for base in (BACKEND_DIR, PROJECT_ROOT):
+        resolved = (base / raw).resolve()
+        if resolved.is_file():
+            return resolved
+
+    return None
+
+
 def is_firebase_admin_configured(settings: Settings) -> bool:
-    """Return True if Firebase service credentials or project ID are configured."""
-    cred_path = settings.firebase_credentials_path.strip()
-    if cred_path and os.path.isfile(cred_path):
+    """Return True if Firebase service credentials file or project ID are configured."""
+    if resolve_firebase_credentials_path(settings) is not None:
         return True
     return bool(settings.firebase_project_id.strip())
 
 
 def get_firebase_app(settings: Settings) -> Optional[firebase_admin.App]:
-    """Return initialized Firebase Admin app, or None if credentials are not configured."""
+    """Return initialized Firebase Admin app, preventing duplicate initialization."""
     try:
         return firebase_admin.get_app()
     except ValueError:
         pass
 
-    cred_path = settings.firebase_credentials_path.strip()
+    cred_path = resolve_firebase_credentials_path(settings)
     project_id = settings.firebase_project_id.strip()
 
-    if cred_path:
-        if not os.path.isfile(cred_path):
-            logger.error("FIREBASE_CREDENTIALS_PATH does not exist: %s", cred_path)
-            return None
-        cred = credentials.Certificate(cred_path)
+    if settings.firebase_credentials_path.strip() and cred_path is None:
+        logger.error(
+            "FIREBASE_CREDENTIALS_PATH could not be resolved to an existing file: %s",
+            settings.firebase_credentials_path,
+        )
+        return None
+
+    if cred_path is not None:
+        cred = credentials.Certificate(str(cred_path))
         options = {"projectId": project_id} if project_id else None
         return firebase_admin.initialize_app(cred, options=options)
 
@@ -65,7 +92,8 @@ def verify_firebase_id_token(id_token: str, settings: Settings) -> Authenticated
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
                 "Firebase Admin authentication is not configured on the server. "
-                "Set FIREBASE_CREDENTIALS_PATH or FIREBASE_PROJECT_ID in backend/.env."
+                "Set FIREBASE_CREDENTIALS_PATH (path to your backend service account JSON) "
+                "and FIREBASE_PROJECT_ID in backend/.env."
             ),
         )
 

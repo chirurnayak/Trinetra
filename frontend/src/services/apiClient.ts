@@ -1,4 +1,6 @@
-import type { EmergencyContact, UserProfile } from '../types/auth';
+import axios, { AxiosError } from 'axios';
+import type { EmergencyContact, UserPreferences, UserProfile } from '../types/auth';
+import type { BusBooking, BusService, DriverProfile } from '../types/bus';
 import type {
   EmergencyCapabilitiesResponse,
   EmergencySosRecord,
@@ -15,6 +17,11 @@ import type {
   ReminderFrequency,
 } from '../types/healthcare';
 import type {
+  DestinationCategory,
+  DestinationSearchResponse,
+  RoutePlanResponse,
+} from '../types/navigation';
+import type {
   ObjectDetectionResponse,
   ObstacleDetectionResponse,
   OcrResponse,
@@ -28,6 +35,33 @@ export function getApiBaseUrl(): string {
   return configured && configured.trim() ? configured.trim().replace(/\/$/, '') : DEFAULT_API_BASE;
 }
 
+export const httpClient = axios.create({
+  baseURL: getApiBaseUrl(),
+  timeout: 20000,
+  adapter: 'fetch',
+});
+
+function extractAxiosErrorMessage(error: unknown, fallback: string): string {
+  if (axios.isAxiosError(error)) {
+    const axErr = error as AxiosError<{ detail?: string }>;
+    const detail = axErr.response?.data?.detail;
+    if (typeof detail === 'string' && detail.trim()) {
+      return detail;
+    }
+    if (axErr.message) {
+      return axErr.message;
+    }
+  }
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  return fallback;
+}
+
+function authHeaders(idToken: string) {
+  return { Authorization: `Bearer ${idToken}` };
+}
+
 export interface BackendHealthResponse {
   status: string;
   service: string;
@@ -38,6 +72,9 @@ export interface BackendHealthResponse {
     elevenlabs_tts: boolean;
     gemini_ai: boolean;
     firebase: boolean;
+    yolo_vision?: boolean;
+    cloud_vision_ocr?: boolean;
+    emergency_gps?: boolean;
   };
 }
 
@@ -57,37 +94,38 @@ export interface BackendIntentResponse {
   normalized_text: string;
 }
 
-export async function fetchBackendHealth(): Promise<BackendHealthResponse> {
-  const response = await fetch(`${getApiBaseUrl()}/health`);
-  if (!response.ok) {
-    throw new Error(`Health check failed with status ${response.status}`);
-  }
-  return response.json() as Promise<BackendHealthResponse>;
-}
-
-export async function fetchVoiceCapabilities(): Promise<BackendVoiceCapabilitiesResponse> {
-  const response = await fetch(`${getApiBaseUrl()}/voice/capabilities`);
-  if (!response.ok) {
-    throw new Error(`Capabilities fetch failed with status ${response.status}`);
-  }
-  return response.json() as Promise<BackendVoiceCapabilitiesResponse>;
-}
-
-export async function requestElevenLabsAudio(text: string): Promise<Blob> {
-  const response = await fetch(`${getApiBaseUrl()}/voice/tts`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text }),
-  });
-  if (!response.ok) {
-    throw new Error(`ElevenLabs proxy returned ${response.status}`);
-  }
-  return response.blob();
-}
-
 export interface ConversationTurnPayload {
   role: 'user' | 'assistant';
   text: string;
+}
+
+export interface AuthStatusResponse {
+  firebase_configured: boolean;
+  firestore_ready: boolean;
+  message: string;
+}
+
+export async function fetchBackendHealth(): Promise<BackendHealthResponse> {
+  const { data } = await httpClient.get<BackendHealthResponse>('/health');
+  return data;
+}
+
+export async function fetchVoiceCapabilities(): Promise<BackendVoiceCapabilitiesResponse> {
+  const { data } = await httpClient.get<BackendVoiceCapabilitiesResponse>('/voice/capabilities');
+  return data;
+}
+
+export async function requestElevenLabsAudio(text: string): Promise<Blob> {
+  try {
+    const { data } = await httpClient.post<Blob>(
+      '/voice/tts',
+      { text },
+      { responseType: 'blob' },
+    );
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'ElevenLabs TTS request failed'));
+  }
 }
 
 export async function requestIntentParse(params: {
@@ -97,127 +135,101 @@ export async function requestIntentParse(params: {
   history?: ConversationTurnPayload[];
   memory?: Record<string, string>;
 }): Promise<BackendIntentResponse> {
-  const response = await fetch(`${getApiBaseUrl()}/voice/intent`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      transcript: params.transcript,
-      context: params.context,
-      expected_type: params.expectedType,
-      history: params.history ?? [],
-      memory: params.memory ?? {},
-    }),
+  const { data } = await httpClient.post<BackendIntentResponse>('/voice/intent', {
+    transcript: params.transcript,
+    context: params.context,
+    expected_type: params.expectedType,
+    history: params.history ?? [],
+    memory: params.memory ?? {},
   });
-  if (!response.ok) {
-    throw new Error(`Intent parse failed with status ${response.status}`);
-  }
-  return response.json() as Promise<BackendIntentResponse>;
-}
-
-export interface AuthStatusResponse {
-  firebase_configured: boolean;
-  firestore_ready: boolean;
-  message: string;
-}
-
-async function parseErrorDetail(response: Response, fallback: string): Promise<string> {
-  try {
-    const body = (await response.json()) as { detail?: string };
-    return body.detail || fallback;
-  } catch {
-    return fallback;
-  }
+  return data;
 }
 
 export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
-  const response = await fetch(`${getApiBaseUrl()}/auth/status`);
-  if (!response.ok) {
-    throw new Error(`Auth status failed with status ${response.status}`);
-  }
-  return response.json() as Promise<AuthStatusResponse>;
+  const { data } = await httpClient.get<AuthStatusResponse>('/auth/status');
+  return data;
 }
 
 export async function registerUserProfile(
   idToken: string,
   payload: { full_name: string; emergency_contact?: EmergencyContact | null },
 ): Promise<UserProfile> {
-  const response = await fetch(`${getApiBaseUrl()}/auth/register`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(payload),
-  });
-  if (!response.ok) {
-    throw new Error(await parseErrorDetail(response, `Registration failed (${response.status})`));
+  try {
+    const { data } = await httpClient.post<UserProfile>('/auth/register', payload, {
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Registration failed'));
   }
-  return response.json() as Promise<UserProfile>;
 }
 
 export async function loginUserProfile(idToken: string): Promise<UserProfile> {
-  const response = await fetch(`${getApiBaseUrl()}/auth/login`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${idToken}`,
-    },
-  });
-  if (!response.ok) {
-    throw new Error(await parseErrorDetail(response, `Login failed (${response.status})`));
+  try {
+    const { data } = await httpClient.post<UserProfile>('/auth/login', undefined, {
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Login failed'));
   }
-  return response.json() as Promise<UserProfile>;
 }
 
 export async function fetchMyProfile(idToken: string): Promise<UserProfile> {
-  const response = await fetch(`${getApiBaseUrl()}/auth/me`, {
-    headers: {
-      Authorization: `Bearer ${idToken}`,
-    },
-  });
-  if (!response.ok) {
-    throw new Error(await parseErrorDetail(response, `Profile lookup failed (${response.status})`));
+  try {
+    const { data } = await httpClient.get<UserProfile>('/auth/me', {
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Profile lookup failed'));
   }
-  return response.json() as Promise<UserProfile>;
 }
 
 export async function addEmergencyContact(
   idToken: string,
   contact: EmergencyContact,
 ): Promise<UserProfile> {
-  const response = await fetch(`${getApiBaseUrl()}/auth/emergency-contact`, {
-    method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(contact),
-  });
-  if (!response.ok) {
-    throw new Error(await parseErrorDetail(response, `Failed to save emergency contact (${response.status})`));
+  try {
+    const { data } = await httpClient.put<UserProfile>('/auth/emergency-contact', contact, {
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Failed to save emergency contact'));
   }
-  return response.json() as Promise<UserProfile>;
+}
+
+export async function updateUserPreferences(
+  idToken: string,
+  preferences: UserPreferences,
+): Promise<UserProfile> {
+  try {
+    const { data } = await httpClient.put<UserProfile>('/auth/preferences', preferences, {
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Failed to update preferences'));
+  }
 }
 
 export async function fetchVisionCapabilities(): Promise<VisionCapabilitiesResponse> {
-  const response = await fetch(`${getApiBaseUrl()}/vision/capabilities`);
-  if (!response.ok) {
-    throw new Error(`Vision capabilities failed (${response.status})`);
-  }
-  return response.json() as Promise<VisionCapabilitiesResponse>;
+  const { data } = await httpClient.get<VisionCapabilitiesResponse>('/vision/capabilities');
+  return data;
 }
 
-async function postVisionImage<T>(endpoint: string, imageBlob: Blob): Promise<T> {
+async function postVisionImage<T>(endpoint: string, imageBlob: Blob, idToken?: string): Promise<T> {
   const formData = new FormData();
   formData.append('image', imageBlob, 'frame.jpg');
-
-  const response = await fetch(`${getApiBaseUrl()}${endpoint}`, {
-    method: 'POST',
-    body: formData,
-  });
-  if (!response.ok) {
-    throw new Error(await parseErrorDetail(response, `Vision request failed (${response.status})`));
+  try {
+    const { data } = await httpClient.post<T>(endpoint, formData, {
+      headers: idToken ? authHeaders(idToken) : undefined,
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Vision analysis failed'));
   }
-  return response.json() as Promise<T>;
 }
 
 export function detectObjectsInImage(imageBlob: Blob): Promise<ObjectDetectionResponse> {
@@ -232,32 +244,14 @@ export function extractTextFromImage(imageBlob: Blob): Promise<OcrResponse> {
   return postVisionImage<OcrResponse>('/vision/ocr', imageBlob);
 }
 
-async function postAuthedVisionImage<T>(
-  endpoint: string,
-  idToken: string,
-  imageBlob: Blob,
-): Promise<T> {
-  const formData = new FormData();
-  formData.append('image', imageBlob, 'capture.jpg');
-  const response = await fetch(`${getApiBaseUrl()}${endpoint}`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${idToken}` },
-    body: formData,
-  });
-  if (!response.ok) {
-    throw new Error(await parseErrorDetail(response, `Healthcare vision request failed (${response.status})`));
-  }
-  return response.json() as Promise<T>;
-}
-
 export function identifyMedicineImage(
   idToken: string,
   imageBlob: Blob,
 ): Promise<MedicineIdentificationResponse> {
-  return postAuthedVisionImage<MedicineIdentificationResponse>(
+  return postVisionImage<MedicineIdentificationResponse>(
     '/healthcare/medicine/identify',
-    idToken,
     imageBlob,
+    idToken,
   );
 }
 
@@ -265,49 +259,49 @@ export function readPrescriptionImage(
   idToken: string,
   imageBlob: Blob,
 ): Promise<PrescriptionReadResponse> {
-  return postAuthedVisionImage<PrescriptionReadResponse>(
+  return postVisionImage<PrescriptionReadResponse>(
     '/healthcare/prescriptions/read',
-    idToken,
     imageBlob,
+    idToken,
   );
 }
 
 export async function listPrescriptions(idToken: string): Promise<PrescriptionRecord[]> {
-  const response = await fetch(`${getApiBaseUrl()}/healthcare/prescriptions`, {
-    headers: { Authorization: `Bearer ${idToken}` },
-  });
-  if (!response.ok) {
-    throw new Error(await parseErrorDetail(response, `Failed to list prescriptions (${response.status})`));
+  try {
+    const { data } = await httpClient.get<PrescriptionRecord[]>('/healthcare/prescriptions', {
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Failed to list prescriptions'));
   }
-  return response.json() as Promise<PrescriptionRecord[]>;
 }
 
 export async function savePrescription(
   idToken: string,
   payload: { prescribed_by?: string | null; raw_text: string; medicines: PrescriptionItem[] },
 ): Promise<PrescriptionRecord> {
-  const response = await fetch(`${getApiBaseUrl()}/healthcare/prescriptions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(payload),
-  });
-  if (!response.ok) {
-    throw new Error(await parseErrorDetail(response, `Failed to save prescription (${response.status})`));
+  try {
+    const { data } = await httpClient.post<PrescriptionRecord>(
+      '/healthcare/prescriptions',
+      payload,
+      { headers: authHeaders(idToken) },
+    );
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Failed to save prescription'));
   }
-  return response.json() as Promise<PrescriptionRecord>;
 }
 
 export async function listMedicineReminders(idToken: string): Promise<MedicineReminder[]> {
-  const response = await fetch(`${getApiBaseUrl()}/healthcare/reminders`, {
-    headers: { Authorization: `Bearer ${idToken}` },
-  });
-  if (!response.ok) {
-    throw new Error(await parseErrorDetail(response, `Failed to list reminders (${response.status})`));
+  try {
+    const { data } = await httpClient.get<MedicineReminder[]>('/healthcare/reminders', {
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Failed to list reminders'));
   }
-  return response.json() as Promise<MedicineReminder[]>;
 }
 
 export async function createMedicineReminder(
@@ -320,27 +314,23 @@ export async function createMedicineReminder(
     end_date?: string | null;
   },
 ): Promise<MedicineReminder> {
-  const response = await fetch(`${getApiBaseUrl()}/healthcare/reminders`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(payload),
-  });
-  if (!response.ok) {
-    throw new Error(await parseErrorDetail(response, `Failed to create reminder (${response.status})`));
+  try {
+    const { data } = await httpClient.post<MedicineReminder>('/healthcare/reminders', payload, {
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Failed to create reminder'));
   }
-  return response.json() as Promise<MedicineReminder>;
 }
 
 export async function deleteMedicineReminder(idToken: string, reminderId: string): Promise<void> {
-  const response = await fetch(`${getApiBaseUrl()}/healthcare/reminders/${reminderId}`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${idToken}` },
-  });
-  if (!response.ok) {
-    throw new Error(await parseErrorDetail(response, `Failed to delete reminder (${response.status})`));
+  try {
+    await httpClient.delete(`/healthcare/reminders/${reminderId}`, {
+      headers: authHeaders(idToken),
+    });
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Failed to delete reminder'));
   }
 }
 
@@ -348,28 +338,26 @@ export async function searchHealthcareFacilities(
   idToken: string,
   params: { query?: string; lat?: number; lng?: number },
 ): Promise<FacilitySearchResponse> {
-  const qs = new URLSearchParams();
-  if (params.query) qs.set('query', params.query);
-  if (params.lat !== undefined) qs.set('lat', String(params.lat));
-  if (params.lng !== undefined) qs.set('lng', String(params.lng));
-
-  const response = await fetch(`${getApiBaseUrl()}/healthcare/facilities?${qs.toString()}`, {
-    headers: { Authorization: `Bearer ${idToken}` },
-  });
-  if (!response.ok) {
-    throw new Error(await parseErrorDetail(response, `Facility search failed (${response.status})`));
+  try {
+    const { data } = await httpClient.get<FacilitySearchResponse>('/healthcare/facilities', {
+      params,
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Facility search failed'));
   }
-  return response.json() as Promise<FacilitySearchResponse>;
 }
 
 export async function listAppointmentRequests(idToken: string): Promise<AppointmentRequestRecord[]> {
-  const response = await fetch(`${getApiBaseUrl()}/healthcare/appointments`, {
-    headers: { Authorization: `Bearer ${idToken}` },
-  });
-  if (!response.ok) {
-    throw new Error(await parseErrorDetail(response, `Failed to list appointments (${response.status})`));
+  try {
+    const { data } = await httpClient.get<AppointmentRequestRecord[]>('/healthcare/appointments', {
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Failed to list appointments'));
   }
-  return response.json() as Promise<AppointmentRequestRecord[]>;
 }
 
 export async function createAppointmentRequest(
@@ -382,26 +370,21 @@ export async function createAppointmentRequest(
     notes?: string | null;
   },
 ): Promise<AppointmentRequestRecord> {
-  const response = await fetch(`${getApiBaseUrl()}/healthcare/appointments`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(payload),
-  });
-  if (!response.ok) {
-    throw new Error(await parseErrorDetail(response, `Failed to submit appointment request (${response.status})`));
+  try {
+    const { data } = await httpClient.post<AppointmentRequestRecord>(
+      '/healthcare/appointments',
+      payload,
+      { headers: authHeaders(idToken) },
+    );
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Failed to submit appointment request'));
   }
-  return response.json() as Promise<AppointmentRequestRecord>;
 }
 
 export async function fetchEmergencyCapabilities(): Promise<EmergencyCapabilitiesResponse> {
-  const response = await fetch(`${getApiBaseUrl()}/emergency/capabilities`);
-  if (!response.ok) {
-    throw new Error(`Emergency capabilities failed (${response.status})`);
-  }
-  return response.json() as Promise<EmergencyCapabilitiesResponse>;
+  const { data } = await httpClient.get<EmergencyCapabilitiesResponse>('/emergency/capabilities');
+  return data;
 }
 
 export async function triggerEmergencySos(
@@ -412,42 +395,41 @@ export async function triggerEmergencySos(
     note?: string | null;
   },
 ): Promise<EmergencySosRecord> {
-  const response = await fetch(`${getApiBaseUrl()}/emergency/sos`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(payload),
-  });
-  if (!response.ok) {
-    throw new Error(await parseErrorDetail(response, `Emergency SOS failed (${response.status})`));
+  try {
+    const { data } = await httpClient.post<EmergencySosRecord>('/emergency/sos', payload, {
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Emergency SOS failed'));
   }
-  return response.json() as Promise<EmergencySosRecord>;
 }
 
 export async function cancelEmergencySos(
   idToken: string,
   alertId: string,
 ): Promise<EmergencySosRecord> {
-  const response = await fetch(`${getApiBaseUrl()}/emergency/sos/${alertId}/cancel`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${idToken}` },
-  });
-  if (!response.ok) {
-    throw new Error(await parseErrorDetail(response, `Cancel SOS failed (${response.status})`));
+  try {
+    const { data } = await httpClient.post<EmergencySosRecord>(
+      `/emergency/sos/${alertId}/cancel`,
+      undefined,
+      { headers: authHeaders(idToken) },
+    );
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Cancel SOS failed'));
   }
-  return response.json() as Promise<EmergencySosRecord>;
 }
 
 export async function listEmergencyHistory(idToken: string): Promise<EmergencySosRecord[]> {
-  const response = await fetch(`${getApiBaseUrl()}/emergency/history`, {
-    headers: { Authorization: `Bearer ${idToken}` },
-  });
-  if (!response.ok) {
-    throw new Error(await parseErrorDetail(response, `Emergency history failed (${response.status})`));
+  try {
+    const { data } = await httpClient.get<EmergencySosRecord[]>('/emergency/history', {
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Emergency history failed'));
   }
-  return response.json() as Promise<EmergencySosRecord[]>;
 }
 
 export async function updateEmergencyLiveLocation(
@@ -455,16 +437,202 @@ export async function updateEmergencyLiveLocation(
   alertId: string,
   coordinates: GeoCoordinates,
 ): Promise<EmergencySosRecord> {
-  const response = await fetch(`${getApiBaseUrl()}/emergency/sos/${alertId}/location`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(coordinates),
-  });
-  if (!response.ok) {
-    throw new Error(await parseErrorDetail(response, `Live GPS update failed (${response.status})`));
+  try {
+    const { data } = await httpClient.post<EmergencySosRecord>(
+      `/emergency/sos/${alertId}/location`,
+      coordinates,
+      { headers: authHeaders(idToken) },
+    );
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Live GPS update failed'));
   }
-  return response.json() as Promise<EmergencySosRecord>;
+}
+
+export async function searchNavigationDestinations(params: {
+  query: string;
+  category?: DestinationCategory;
+  lat?: number;
+  lng?: number;
+}): Promise<DestinationSearchResponse> {
+  try {
+    const { data } = await httpClient.get<DestinationSearchResponse>('/navigation/search', {
+      params,
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Destination search failed'));
+  }
+}
+
+export async function planNavigationRoute(params: {
+  origin_lat: number;
+  origin_lng: number;
+  dest_lat: number;
+  dest_lng: number;
+  destination_name: string;
+}): Promise<RoutePlanResponse> {
+  try {
+    const { data } = await httpClient.get<RoutePlanResponse>('/navigation/route', {
+      params,
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Route generation failed'));
+  }
+}
+
+export async function searchBusServices(source = '', destination = ''): Promise<BusService[]> {
+  try {
+    const { data } = await httpClient.get<BusService[]>('/bus/services', {
+      params: { source: source.trim(), destination: destination.trim() },
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Bus search failed'));
+  }
+}
+
+export async function seedDemoBusRoutes(idToken: string): Promise<BusService[]> {
+  try {
+    const { data } = await httpClient.post<BusService[]>('/bus/demo/seed', undefined, {
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Demo route seeding failed'));
+  }
+}
+
+export async function createBusBooking(
+  idToken: string,
+  payload: { service_id: string; passenger_name?: string; seats_requested: number },
+): Promise<BusBooking> {
+  try {
+    const { data } = await httpClient.post<BusBooking>('/bus/bookings', payload, {
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Bus booking failed'));
+  }
+}
+
+export async function listPassengerBusBookings(idToken: string): Promise<BusBooking[]> {
+  try {
+    const { data } = await httpClient.get<BusBooking[]>('/bus/bookings', {
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Failed to load bookings'));
+  }
+}
+
+export async function cancelPassengerBusBooking(
+  idToken: string,
+  bookingId: string,
+): Promise<BusBooking> {
+  try {
+    const { data } = await httpClient.post<BusBooking>(
+      `/bus/bookings/${bookingId}/cancel`,
+      undefined,
+      { headers: authHeaders(idToken) },
+    );
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Cancel booking failed'));
+  }
+}
+
+export async function fetchDriverProfile(idToken: string): Promise<DriverProfile | null> {
+  try {
+    const { data } = await httpClient.get<DriverProfile>('/bus/driver/me', {
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    if (axios.isAxiosError(err) && err.response?.status === 404) {
+      return null;
+    }
+    throw new Error(extractAxiosErrorMessage(err, 'Driver lookup failed'));
+  }
+}
+
+export async function registerBusDriver(
+  idToken: string,
+  payload: {
+    full_name: string;
+    license_number: string;
+    vehicle_number: string;
+    contact_phone?: string;
+  },
+): Promise<DriverProfile> {
+  try {
+    const { data } = await httpClient.post<DriverProfile>('/bus/driver/register', payload, {
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Driver registration failed'));
+  }
+}
+
+export async function createBusService(
+  idToken: string,
+  payload: {
+    bus_name: string;
+    bus_number: string;
+    source: string;
+    destination: string;
+    departure_time: string;
+    total_seats: number;
+    fare_inr: number;
+  },
+): Promise<BusService> {
+  try {
+    const { data } = await httpClient.post<BusService>('/bus/services', payload, {
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Failed to add bus route'));
+  }
+}
+
+export async function updateBusService(
+  idToken: string,
+  serviceId: string,
+  payload: { available_seats?: number; active?: boolean; departure_time?: string },
+): Promise<BusService> {
+  try {
+    const { data } = await httpClient.patch<BusService>(`/bus/services/${serviceId}`, payload, {
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Failed to update bus service'));
+  }
+}
+
+export async function listDriverBusServices(idToken: string): Promise<BusService[]> {
+  try {
+    const { data } = await httpClient.get<BusService[]>('/bus/driver/services', {
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Failed to load driver services'));
+  }
+}
+
+export async function listDriverBusBookings(idToken: string): Promise<BusBooking[]> {
+  try {
+    const { data } = await httpClient.get<BusBooking[]>('/bus/driver/bookings', {
+      headers: authHeaders(idToken),
+    });
+    return data;
+  } catch (err) {
+    throw new Error(extractAxiosErrorMessage(err, 'Failed to load driver bookings'));
+  }
 }

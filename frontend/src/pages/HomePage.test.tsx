@@ -22,10 +22,15 @@ describe('Trinetra Phase 2 Accessible Auth & Voice UI', () => {
     } as Response);
   });
 
-  it('renders accessible voice status, account mode choices, and text fallback', async () => {
+  it('renders accessible voice status, diagnostics grid, account mode choices, and text fallback', async () => {
     render(<App />);
 
     expect(screen.getByRole('heading', { name: 'TRINETRA' })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Authentication diagnostics/i)).toBeInTheDocument();
+    expect(screen.getByText('Auth Status')).toBeInTheDocument();
+    expect(screen.getByText('Microphone Status')).toBeInTheDocument();
+    expect(screen.getByText('OTP Status')).toBeInTheDocument();
+    expect(screen.getByText('Firebase Connection')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /New User \(Register\)/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Existing User \(Log In\)/i })).toBeInTheDocument();
     expect(screen.getByLabelText(/Accessible Text Fallback/i)).toBeInTheDocument();

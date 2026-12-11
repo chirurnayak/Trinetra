@@ -32,6 +32,8 @@ import {
   type MedicineVisionMode,
 } from '../modules/healthcare';
 import { EmergencySosPanel } from '../modules/emergency';
+import { NavigationPanel } from '../modules/navigation';
+import { BusBookingPanel } from '../modules/bus_booking';
 import { MedicineRemindersPanel, ReminderScheduler } from '../modules/reminders';
 import { SmartVisionPanel, type SmartVisionMode } from '../modules/vision';
 import {
@@ -129,6 +131,13 @@ export const DashboardPage: React.FC = () => {
       greetedRef.current = true;
       const reason = authSnapshot.authTransitionReason ?? 'logged_in';
       void dashboardController.greetAfterAuth(reason);
+    }
+
+    if (userProfile?.preferences) {
+      engine.setSpeechPreferences({
+        rate: userProfile.preferences.speech_rate,
+        preferElevenLabs: userProfile.preferences.prefer_elevenlabs,
+      });
     }
 
     const token = authController.getIdToken();
@@ -285,8 +294,8 @@ export const DashboardPage: React.FC = () => {
           )}
 
           {activeModule === 'my_profile' && (
-            <div className="rounded-xl border border-teal-500/50 bg-navy-950 p-5 space-y-2">
-              <h3 className="text-lg font-bold text-white">Verified Profile</h3>
+            <div className="rounded-xl border border-teal-500/50 bg-navy-950 p-5 space-y-3">
+              <h3 className="text-lg font-bold text-white">Verified Profile &amp; Preferences</h3>
               <p className="text-base text-softblue-100">
                 Name: <strong className="text-white">{dashSnapshot.userProfile.full_name}</strong>
               </p>
@@ -302,6 +311,29 @@ export const DashboardPage: React.FC = () => {
                       .join(', ')
                   : 'None saved yet — say "Add emergency contact" to add one.'}
               </p>
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-navy-800">
+                <span className="text-sm font-semibold text-softblue-200">Speech Speed:</span>
+                {[
+                  ['Slower (0.8x)', 0.8],
+                  ['Normal (1.0x)', 0.96],
+                  ['Faster (1.2x)', 1.2],
+                ].map(([label, rate]) => (
+                  <button
+                    key={String(label)}
+                    type="button"
+                    onClick={() =>
+                      void dashboardController.updateAccessibilityPreferences({
+                        speech_rate: Number(rate),
+                        prefer_elevenlabs: dashSnapshot.userProfile.preferences?.prefer_elevenlabs ?? true,
+                        high_contrast: dashSnapshot.userProfile.preferences?.high_contrast ?? true,
+                      })
+                    }
+                    className="min-h-[40px] rounded-lg border border-navy-700 bg-navy-900 px-3 py-1 text-sm font-semibold text-softblue-100 hover:border-teal-400"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
         </section>
@@ -354,6 +386,23 @@ export const DashboardPage: React.FC = () => {
             onSendNow={() => dashboardController.dispatchEmergencySosNow('button')}
             onAlertUpdated={(rec) => dashboardController.setActiveEmergencyAlert(rec)}
             onSpeakStatus={(text) => dashboardController.announceVisionResult(text)}
+          />
+        )}
+
+        {activeModule === 'navigation' && (
+          <NavigationPanel
+            initialDestination={dashSnapshot.memory.destination ?? ''}
+            onSpeakResult={(text) => dashboardController.announceVisionResult(text)}
+          />
+        )}
+
+        {activeModule === 'bus_booking' && (
+          <BusBookingPanel
+            idToken={authController.getIdToken()}
+            passengerName={dashSnapshot.userProfile.full_name}
+            initialSource={dashSnapshot.memory.bus_source ?? ''}
+            initialDestination={dashSnapshot.memory.bus_destination ?? ''}
+            onSpeakResult={(text) => dashboardController.announceVisionResult(text)}
           />
         )}
 

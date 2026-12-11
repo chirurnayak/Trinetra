@@ -4,6 +4,12 @@ export interface EmergencyContact {
   relationship?: string;
 }
 
+export interface UserPreferences {
+  speech_rate: number;
+  prefer_elevenlabs: boolean;
+  high_contrast: boolean;
+}
+
 export interface UserProfile {
   user_id: string;
   full_name: string;
@@ -11,6 +17,7 @@ export interface UserProfile {
   registration_timestamp: string;
   last_login_at?: string | null;
   emergency_contacts: EmergencyContact[];
+  preferences?: UserPreferences;
   auth_provider: string;
 }
 
@@ -33,9 +40,18 @@ export type AuthStep =
 
 export interface OtpSessionStatus {
   sent: boolean;
+  verified: boolean;
   phoneE164: string;
   attemptsRemaining: number;
   maxAttempts: number;
   expiresAtMs: number | null;
   resendAvailableAtMs: number | null;
+  blockedReason: string | null;
+}
+
+export interface FirebaseConnectionStatus {
+  configured: boolean;
+  initialized: boolean;
+  projectId: string;
+  authDomain: string;
 }

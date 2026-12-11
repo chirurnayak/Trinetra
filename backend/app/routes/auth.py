@@ -14,6 +14,7 @@ from app.models.auth import (
     AuthStatusResponse,
     EmergencyContact,
     RegisterUserRequest,
+    UserPreferences,
     UserProfileResponse,
 )
 
@@ -95,6 +96,22 @@ async def add_emergency_contact(
 ) -> UserProfileResponse:
     """Add an emergency contact to the authenticated user's profile."""
     updated = repo.add_emergency_contact(current_user.uid, contact)
+    if updated is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User profile not found. Complete registration first.",
+        )
+    return updated
+
+
+@router.put("/preferences", response_model=UserProfileResponse)
+async def update_user_preferences(
+    preferences: UserPreferences,
+    current_user: AuthenticatedUser = Depends(get_current_authenticated_user),
+    repo: UserRepository = Depends(get_user_repository),
+) -> UserProfileResponse:
+    """Update voice speed and accessibility preferences."""
+    updated = repo.update_preferences(current_user.uid, preferences)
     if updated is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

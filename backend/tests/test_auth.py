@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from app.authentication.firebase_auth import AuthenticatedUser, get_current_authenticated_user
 from app.database.user_repository import get_user_repository
 from app.main import app
-from app.models.auth import EmergencyContact, UserProfileResponse
+from app.models.auth import EmergencyContact, UserPreferences, UserProfileResponse
 
 
 class InMemoryTestUserRepository:
@@ -26,6 +26,13 @@ class InMemoryTestUserRepository:
         phone_number: str,
         emergency_contact: Optional[EmergencyContact] = None,
     ) -> UserProfileResponse:
+        if uid in self.users:
+            from fastapi import HTTPException, status
+
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An account already exists for this verified mobile number. Please sign in as an existing user.",
+            )
         now_iso = datetime.now(timezone.utc).isoformat()
         contacts = [emergency_contact] if emergency_contact else []
         profile = UserProfileResponse(
@@ -61,6 +68,18 @@ class InMemoryTestUserRepository:
         updated = existing.model_copy(
             update={"emergency_contacts": [*existing.emergency_contacts, emergency_contact]}
         )
+        self.users[uid] = updated
+        return updated
+
+    def update_preferences(
+        self,
+        uid: str,
+        preferences: UserPreferences,
+    ) -> Optional[UserProfileResponse]:
+        existing = self.users.get(uid)
+        if not existing:
+            return None
+        updated = existing.model_copy(update={"preferences": preferences})
         self.users[uid] = updated
         return updated
 
@@ -119,6 +138,10 @@ def test_register_login_and_me_flow_with_verified_user() -> None:
         assert profile["phone_number"] == "+919876543210"
         assert len(profile["emergency_contacts"]) == 1
 
+        # Duplicate registration with same verified UID is rejected (409 Conflict)
+        dup_resp = client.post("/api/v1/auth/register", json={"full_name": "asha rao"})
+        assert dup_resp.status_code == 409
+
         # Existing user login retrieves profile
         login_resp = client.post("/api/v1/auth/login")
         assert login_resp.status_code == 200
@@ -136,6 +159,14 @@ def test_register_login_and_me_flow_with_verified_user() -> None:
         )
         assert ec_resp.status_code == 200
         assert len(ec_resp.json()["emergency_contacts"]) == 2
+
+        # Update voice & accessibility preferences
+        pref_resp = client.put(
+            "/api/v1/auth/preferences",
+            json={"speech_rate": 0.8, "prefer_elevenlabs": False, "high_contrast": True},
+        )
+        assert pref_resp.status_code == 200
+        assert pref_resp.json()["preferences"]["speech_rate"] == 0.8
     finally:
         app.dependency_overrides.clear()
 

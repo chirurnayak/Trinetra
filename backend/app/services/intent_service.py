@@ -1,10 +1,12 @@
-"""Intent understanding service using rule-based NLU and optional Gemini API."""
+"""Intent understanding service using rule-based NLU and official Google GenAI SDK."""
 
+import asyncio
 import json
 import logging
 import re
 from typing import Dict, List, Optional, Tuple
-import httpx
+from google import genai
+from google.genai import types
 
 from app.config import Settings
 from app.models.voice import ConversationTurn, IntentParseResponse
@@ -190,24 +192,18 @@ async def parse_intent_with_gemini(
         'Respond strictly with JSON: {"intent": "<one allowed intent>", "confidence": 0.0-1.0, "entities": {}, "needs_confirmation": false}.'
     )
 
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{settings.gemini_model}:generateContent?key={settings.gemini_api_key}"
-    )
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"},
-    }
-
     try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            resp = await client.post(url, json=payload)
-        if resp.status_code != 200:
-            logger.warning("Gemini intent API returned status %s; using rule-based fallback.", resp.status_code)
-            return rule_result
-
-        data = resp.json()
-        raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
+        client = genai.Client(api_key=settings.gemini_api_key)
+        response = await asyncio.to_thread(
+            client.models.generate_content,
+            model=settings.gemini_model,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                temperature=0.1,
+                response_mime_type="application/json",
+            ),
+        )
+        raw_text = response.text or "{}"
         parsed = json.loads(raw_text)
         intent = parsed.get("intent", "unknown")
         if intent not in SUPPORTED_INTENTS:

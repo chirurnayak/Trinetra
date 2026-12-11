@@ -9,7 +9,7 @@ from firebase_admin import firestore
 
 from app.authentication.firebase_auth import get_firebase_app
 from app.config import Settings, get_settings
-from app.models.auth import EmergencyContact, UserProfileResponse
+from app.models.auth import EmergencyContact, UserPreferences, UserProfileResponse
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +38,13 @@ class UserRepository(Protocol):
         self,
         uid: str,
         emergency_contact: EmergencyContact,
+    ) -> Optional[UserProfileResponse]:
+        ...
+
+    def update_preferences(
+        self,
+        uid: str,
+        preferences: UserPreferences,
     ) -> Optional[UserProfileResponse]:
         ...
 
@@ -80,14 +87,14 @@ class FirestoreUserRepository:
         doc_ref = db.collection(USERS_COLLECTION).document(uid)
         existing = doc_ref.get()
 
-        contacts = [emergency_contact.model_dump()] if emergency_contact else []
         if existing.exists:
-            existing_data = existing.to_dict() or {}
-            reg_ts = existing_data.get("registration_timestamp", now_iso)
-            if not contacts:
-                contacts = existing_data.get("emergency_contacts", [])
-        else:
-            reg_ts = now_iso
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An account already exists for this verified mobile number. Please sign in as an existing user.",
+            )
+
+        contacts = [emergency_contact.model_dump()] if emergency_contact else []
+        reg_ts = now_iso
 
         payload = {
             "user_id": uid,
@@ -96,9 +103,10 @@ class FirestoreUserRepository:
             "registration_timestamp": reg_ts,
             "last_login_at": now_iso,
             "emergency_contacts": contacts,
+            "preferences": UserPreferences().model_dump(),
             "auth_provider": "firebase_phone_otp",
         }
-        doc_ref.set(payload, merge=True)
+        doc_ref.set(payload)
         logger.info("Saved Firestore profile for user_id=%s", uid)
         return UserProfileResponse(**payload)
 
@@ -130,6 +138,22 @@ class FirestoreUserRepository:
         doc_ref.update({"emergency_contacts": contacts})
         data["emergency_contacts"] = contacts
         logger.info("Added emergency contact for user_id=%s", uid)
+        return UserProfileResponse(**data)
+
+    def update_preferences(
+        self,
+        uid: str,
+        preferences: UserPreferences,
+    ) -> Optional[UserProfileResponse]:
+        db = self._get_client()
+        doc_ref = db.collection(USERS_COLLECTION).document(uid)
+        snapshot = doc_ref.get()
+        if not snapshot.exists:
+            return None
+        prefs_dict = preferences.model_dump()
+        doc_ref.update({"preferences": prefs_dict})
+        data = snapshot.to_dict() or {}
+        data["preferences"] = prefs_dict
         return UserProfileResponse(**data)
 
 
