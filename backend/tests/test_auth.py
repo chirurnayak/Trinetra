@@ -85,13 +85,22 @@ class InMemoryTestUserRepository:
 
 
 def test_auth_status_reports_unconfigured_by_default() -> None:
-    app.dependency_overrides.clear()
-    client = TestClient(app)
-    resp = client.get("/api/v1/auth/status")
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["firebase_configured"] is False
-    assert data["firestore_ready"] is False
+    from app.config import Settings, get_settings
+
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        _env_file=None,
+        firebase_project_id="",
+        firebase_credentials_path="",
+    )
+    try:
+        client = TestClient(app)
+        resp = client.get("/api/v1/auth/status")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["firebase_configured"] is False
+        assert data["firestore_ready"] is False
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_register_requires_bearer_token() -> None:

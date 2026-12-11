@@ -199,7 +199,6 @@ export const DashboardPage: React.FC = () => {
         backendHealth={backendHealth}
         backendError={backendError}
         userName={userProfile.full_name}
-        onSignOut={() => void dashboardController.handleUserInput('Exit')}
       />
 
       <main id="dashboard-main" className="mx-auto max-w-5xl space-y-6 px-5 py-8">

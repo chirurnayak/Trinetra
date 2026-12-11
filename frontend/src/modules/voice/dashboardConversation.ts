@@ -820,17 +820,17 @@ export class DashboardConversationController {
 
     this.memory.destination = destination;
     this.statusNote = `Searching destinations matching "${destination}"...`;
-    this.notify();
+    this.emit();
 
     try {
       const gps = await getCurrentGeoCoordinates().catch(() => null);
-      const searchRes = await searchNavigationDestinations(
-        destination,
-        gps?.latitude,
-        gps?.longitude,
-      );
+      const searchRes = await searchNavigationDestinations({
+        query: destination,
+        lat: gps?.latitude,
+        lng: gps?.longitude,
+      });
 
-      if (searchRes.results.length === 0) {
+      if (searchRes.destinations.length === 0) {
         this.statusNote = `No destinations found for "${destination}".`;
         await this.speakPromptAndListen(
           `I could not find destinations matching ${destination}. Try saying nearest hospital, railway station, or a specific place name.`,
@@ -838,17 +838,14 @@ export class DashboardConversationController {
         return;
       }
 
-      const first = searchRes.results[0];
-      const topSummary = searchRes.results
+      const first = searchRes.destinations[0];
+      const topSummary = searchRes.destinations
         .slice(0, 3)
-        .map(
-          (place, index) =>
-            `${index + 1}. ${place.name}${place.distance_meters ? ` (${Math.round(place.distance_meters)} meters)` : ''}`,
-        )
+        .map((place, index) => `${index + 1}. ${place.name}${place.address ? ` (${place.address})` : ''}`)
         .join(', ');
 
-      this.statusNote = `Found ${searchRes.results.length} destination(s) for "${destination}". Top match: ${first.name}.`;
-      const confirmPrompt = `I found ${searchRes.results.length} option${searchRes.results.length > 1 ? 's' : ''}: ${topSummary}. Say Yes to start voice-guided directions to ${first.name}, or No to choose another option from the screen.`;
+      this.statusNote = `Found ${searchRes.destinations.length} destination(s) for "${destination}". Top match: ${first.name}.`;
+      const confirmPrompt = `I found ${searchRes.destinations.length} option${searchRes.destinations.length > 1 ? 's' : ''}: ${topSummary}. Say Yes to start voice-guided directions to ${first.name}, or No to choose another option from the screen.`;
 
       this.engine.setPendingConfirmation({
         prompt: confirmPrompt,
@@ -859,16 +856,17 @@ export class DashboardConversationController {
             if (!gps) {
               return `Selected ${first.name}, ${first.address}. Enable device GPS location in the Navigation panel to compute turn-by-turn steps.`;
             }
-            const route = await planNavigationRoute(
-              gps.latitude,
-              gps.longitude,
-              first.latitude,
-              first.longitude,
-              first.name,
-            );
-            this.statusNote = `Route active to ${first.name} (${route.distance_text}, ${route.duration_text}).`;
+            const route = await planNavigationRoute({
+              origin_lat: gps.latitude,
+              origin_lng: gps.longitude,
+              dest_lat: first.latitude,
+              dest_lng: first.longitude,
+              destination_name: first.name,
+            });
+            const distanceKm = (route.total_distance_meters / 1000).toFixed(1);
+            this.statusNote = `Route active to ${first.name} (${distanceKm} km, ${route.total_duration_minutes} min).`;
             const firstInstruction = route.steps[0]?.instruction ?? 'Proceed along the highlighted route.';
-            return `${route.summary}. First instruction: ${firstInstruction} ${route.accessibility_notice}`;
+            return `${route.spoken_overview}. First instruction: ${firstInstruction} ${route.safety_notice}`;
           } catch (err) {
             return err instanceof Error ? err.message : 'Unable to calculate route right now.';
           }

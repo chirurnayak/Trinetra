@@ -2,7 +2,10 @@
 
 import io
 import logging
+import os
+import tempfile
 from functools import lru_cache
+from pathlib import Path
 from typing import List, Protocol, Tuple
 from PIL import Image, UnidentifiedImageError
 from fastapi import HTTPException, status
@@ -159,6 +162,7 @@ class YoloVisionDetector:
         if self._model is not None:
             return self._model
         try:
+            _ensure_yolo_config_dir()
             from ultralytics import YOLO
         except ImportError as exc:
             logger.error("ultralytics package is not installed: %s", exc)
@@ -247,12 +251,22 @@ def get_vision_detector(settings: Settings) -> VisionDetector:
     return _cached_detector(settings.yolo_model_path, settings.yolo_confidence_threshold)
 
 
+def _ensure_yolo_config_dir() -> None:
+    """Ensure Ultralytics uses a writable config directory (prevents AppData permission errors)."""
+    if not os.environ.get("YOLO_CONFIG_DIR"):
+        cfg_dir = Path(tempfile.gettempdir()) / "trinetra_ultralytics"
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        os.environ["YOLO_CONFIG_DIR"] = str(cfg_dir)
+
+
 def is_yolo_runtime_available() -> bool:
     """Check if ultralytics is importable in the Python environment."""
     try:
+        _ensure_yolo_config_dir()
         import ultralytics  # noqa: F401
         return True
-    except ImportError:
+    except Exception as exc:
+        logger.warning("YOLO runtime unavailable: %s", exc)
         return False
 
 

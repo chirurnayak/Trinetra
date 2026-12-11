@@ -1,10 +1,11 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 
-describe('Trinetra Phase 2 Accessible Auth & Voice UI', () => {
+describe('Trinetra Direct App Entry (No Login Gate)', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    window.history.pushState({}, '', '/');
     vi.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -22,17 +23,13 @@ describe('Trinetra Phase 2 Accessible Auth & Voice UI', () => {
     } as Response);
   });
 
-  it('renders accessible voice status, diagnostics grid, account mode choices, and text fallback', async () => {
+  it('opens the application dashboard directly at / without authentication', async () => {
     render(<App />);
 
     expect(screen.getByRole('heading', { name: 'TRINETRA' })).toBeInTheDocument();
-    expect(screen.getByLabelText(/Authentication diagnostics/i)).toBeInTheDocument();
-    expect(screen.getByText('Auth Status')).toBeInTheDocument();
-    expect(screen.getByText('Microphone Status')).toBeInTheDocument();
-    expect(screen.getByText('OTP Status')).toBeInTheDocument();
-    expect(screen.getByText('Firebase Connection')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /New User \(Register\)/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Existing User \(Log In\)/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: /What would you like to do today\?/i }),
+    ).toBeInTheDocument();
     expect(screen.getByLabelText(/Accessible Text Fallback/i)).toBeInTheDocument();
 
     await waitFor(() => {
@@ -40,16 +37,16 @@ describe('Trinetra Phase 2 Accessible Auth & Voice UI', () => {
     });
   });
 
-  it('transitions into voice name capture when New user is submitted', async () => {
+  it('redirects /auth directly to the dashboard without showing login verification', async () => {
+    window.history.pushState({}, '', '/auth');
     render(<App />);
 
-    const input = screen.getByLabelText(/Accessible Text Fallback/i);
-    fireEvent.change(input, { target: { value: 'New user' } });
-    fireEvent.click(screen.getByRole('button', { name: /Send Command/i }));
-
     await waitFor(() => {
-      expect(screen.getByText(/New User Voice Registration/i)).toBeInTheDocument();
-      expect(screen.getByLabelText(/Accessible Entry: Full Name/i)).toBeInTheDocument();
+      expect(
+      screen.getByRole('heading', { name: /What would you like to do today\?/i }),
+    ).toBeInTheDocument();
     });
+    expect(screen.queryByRole('button', { name: /New User \(Register\)/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Existing User \(Log In\)/i })).not.toBeInTheDocument();
   });
 });

@@ -35,10 +35,87 @@ export function getApiBaseUrl(): string {
   return configured && configured.trim() ? configured.trim().replace(/\/$/, '') : DEFAULT_API_BASE;
 }
 
+const testFetchAdapter =
+  import.meta.env.MODE === 'test'
+    ? async (config: import('axios').InternalAxiosRequestConfig) => {
+        const base = (config.baseURL ?? '').replace(/\/$/, '');
+        const rel = config.url ?? '';
+        let url = rel.startsWith('http') ? rel : `${base}${rel.startsWith('/') ? '' : '/'}${rel}`;
+        if (config.params && typeof config.params === 'object') {
+          const search = new URLSearchParams();
+          for (const [k, v] of Object.entries(config.params as Record<string, unknown>)) {
+            if (v !== undefined && v !== null) {
+              search.append(k, String(v));
+            }
+          }
+          const qs = search.toString();
+          if (qs) url += (url.includes('?') ? '&' : '?') + qs;
+        }
+        const headers: Record<string, string> = {};
+        if (config.headers) {
+          const raw =
+            typeof (config.headers as { toJSON?: () => Record<string, unknown> }).toJSON === 'function'
+              ? (config.headers as { toJSON: () => Record<string, unknown> }).toJSON()
+              : (config.headers as Record<string, unknown>);
+          for (const [k, v] of Object.entries(raw)) {
+            if (v !== undefined && v !== null) headers[k] = String(v);
+          }
+        }
+        const method = (config.method ?? 'get').toUpperCase();
+        let body: BodyInit | undefined;
+        if (config.data !== undefined && config.data !== null && method !== 'GET' && method !== 'HEAD') {
+          if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
+            delete headers['Content-Type'];
+            delete headers['content-type'];
+            body = config.data;
+          } else if (typeof config.data === 'string') {
+            body = config.data;
+          } else {
+            if (!headers['Content-Type'] && !headers['content-type']) {
+              headers['Content-Type'] = 'application/json';
+            }
+            body = JSON.stringify(config.data);
+          }
+        }
+        const res = await globalThis.fetch(url, { method, headers, body });
+        let data: unknown = null;
+        if (config.responseType === 'blob' && typeof res.blob === 'function') {
+          data = await res.blob();
+        } else if (typeof res.json === 'function') {
+          data = await res.json().catch(() => null);
+        } else if (typeof res.text === 'function') {
+          data = await res.text();
+        }
+        const status = res.status ?? (res.ok ? 200 : 500);
+        if (!res.ok) {
+          throw new AxiosError(
+            `Request failed with status code ${status}`,
+            'ERR_BAD_RESPONSE',
+            config,
+            null,
+            {
+              data,
+              status,
+              statusText: res.statusText ?? '',
+              headers: {},
+              config,
+            },
+          );
+        }
+        return {
+          data,
+          status,
+          statusText: res.statusText ?? 'OK',
+          headers: {},
+          config,
+        };
+      }
+    : undefined;
+
 export const httpClient = axios.create({
   baseURL: getApiBaseUrl(),
   timeout: 20000,
-  adapter: 'fetch',
+  adapter: testFetchAdapter ?? 'fetch',
 });
 
 function extractAxiosErrorMessage(error: unknown, fallback: string): string {
