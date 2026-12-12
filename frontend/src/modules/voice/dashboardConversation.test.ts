@@ -69,14 +69,17 @@ describe('DashboardConversationController (Phase 3)', () => {
 
     // Object Detection, Obstacle Detection, Read Text, Medicine Assistance, Prescription, Healthcare
     for (const cmd of [
-      ['Object detection', 'object_detection'],
-      ['Check for obstacles', 'obstacle_detection'],
-      ['Read text', 'read_text'],
-      ['Medicine assistance', 'medicine_assistance'],
-      ['Read prescription', 'prescription_reader'],
-      ['Healthcare assistance', 'healthcare_assistance'],
+      ['Object detection', 'object_detection', true],
+      ['Check for obstacles', 'obstacle_detection', true],
+      ['Read text', 'read_text', true],
+      ['Medicine assistance', 'medicine_assistance', true],
+      ['Read prescription', 'prescription_reader', true],
+      ['Healthcare assistance', 'healthcare_assistance', false],
     ] as const) {
       await engine.submitManualText(cmd[0]);
+      if (cmd[2]) {
+        await engine.submitManualText('Yes');
+      }
       expect(controller.getSnapshot().activeModule).toBe(cmd[1]);
     }
   });
@@ -237,14 +240,18 @@ describe('DashboardConversationController (Phase 3)', () => {
     const { engine, controller, spoken } = createTestDashboard();
 
     await engine.submitManualText('Object detection');
+    await engine.submitManualText('Yes');
     expect(controller.getSnapshot().activeModule).toBe('object_detection');
+    expect(controller.getSnapshot().visionLiveSignal?.action).toBe('start_live');
 
     // Object Detection -> Surroundings
     await engine.submitManualText('I want to see my surroundings');
+    await engine.submitManualText('Yes');
     expect(controller.getSnapshot().activeModule).toBe('surroundings');
 
     // Surroundings -> OCR
     await engine.submitManualText('Read this document');
+    await engine.submitManualText('Yes');
     expect(controller.getSnapshot().activeModule).toBe('read_text');
 
     // OCR -> Healthcare
@@ -257,6 +264,7 @@ describe('DashboardConversationController (Phase 3)', () => {
 
     // Navigation -> Object Detection
     await engine.submitManualText('Take me to object detection');
+    await engine.submitManualText('Yes');
     expect(controller.getSnapshot().activeModule).toBe('object_detection');
 
     // Go back -> Navigation
@@ -277,6 +285,7 @@ describe('DashboardConversationController (Phase 3)', () => {
 
     // Stop from inside a module
     await engine.submitManualText('What is happening around me?');
+    await engine.submitManualText('Yes');
     expect(controller.getSnapshot().activeModule).toBe('surroundings');
     await engine.submitManualText('Stop');
     expect(controller.getSnapshot().activeModule).toBe('home');

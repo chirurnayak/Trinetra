@@ -75,12 +75,16 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
     super.dispose();
   }
 
-  void _navigateToRoute(TrinetraRoute route, {bool autoStartLive = false}) {
+  void _navigateToRoute(
+    TrinetraRoute route, {
+    bool autoStartLive = false,
+    String? healthcareAutoScanMode,
+  }) {
     final nav = _navKey.currentState;
     if (nav == null) return;
 
+    nav.popUntil((r) => r.isFirst);
     if (route == TrinetraRoute.dashboard) {
-      nav.popUntil((r) => r.isFirst);
       widget.voice.speak('Returned to Trinetra dashboard.');
       return;
     }
@@ -120,7 +124,11 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
         );
         break;
       case TrinetraRoute.healthcare:
-        page = HealthcareScreen(api: widget.api, voice: widget.voice);
+        page = HealthcareScreen(
+          api: widget.api,
+          voice: widget.voice,
+          autoScanMode: healthcareAutoScanMode,
+        );
         break;
       case TrinetraRoute.navigation:
         page = NavigationScreen(api: widget.api, voice: widget.voice);
@@ -258,6 +266,8 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
     if (parsed.meta == GlobalMetaCommand.stop || parsed.meta == GlobalMetaCommand.cancel) {
       widget.voice.dispatchVisionCommand(VisionVoiceAction.stop);
       await widget.voice.stopAll();
+      _navKey.currentState?.popUntil((r) => r.isFirst);
+      await widget.voice.speak('Scanning stopped. What would you like to do next?', forceListenAfter: true);
       return;
     }
     if (parsed.meta == GlobalMetaCommand.help) {
@@ -328,13 +338,23 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
         return;
       }
 
+      final healthcareScanMode = resolvedIntent == 'prescription_reader'
+          ? 'prescription'
+          : resolvedIntent == 'medicine_assistance'
+              ? 'medicine'
+              : null;
+
       if (requiresCamera && confirmationPrompt != null && confirmationPrompt.isNotEmpty) {
         widget.voice.setPendingConfirmation(
           PendingVoiceConfirmation(
             prompt: confirmationPrompt,
             onConfirm: () async {
               await widget.voice.speak('Starting live scanning.');
-              _navigateToRoute(targetRoute, autoStartLive: true);
+              _navigateToRoute(
+                targetRoute,
+                autoStartLive: true,
+                healthcareAutoScanMode: healthcareScanMode,
+              );
             },
             onCancel: () async =>
                 await widget.voice.speak('Cancelled. What would you like to do instead?'),
@@ -344,7 +364,11 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
         return;
       }
 
-      _navigateToRoute(targetRoute, autoStartLive: requiresCamera || parsed.autoStartLiveVision);
+      _navigateToRoute(
+        targetRoute,
+        autoStartLive: requiresCamera || parsed.autoStartLiveVision,
+        healthcareAutoScanMode: healthcareScanMode,
+      );
       return;
     }
 

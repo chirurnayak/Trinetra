@@ -9,6 +9,7 @@ import {
   Pause,
   Play,
   ScanEye,
+  Square,
   Upload,
   Volume2,
 } from 'lucide-react';
@@ -43,6 +44,7 @@ interface SmartVisionPanelProps {
   mode: SmartVisionMode;
   onSpeakResult: (text: string) => Promise<void>;
   onVisionUpdate?: (summary: string, detections?: DetectedObject[]) => void;
+  onStopAndClose?: () => void;
   externalCaptureTrigger: number;
   liveSignal?: VisionLiveSignal | null;
 }
@@ -51,6 +53,7 @@ export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
   mode,
   onSpeakResult,
   onVisionUpdate,
+  onStopAndClose,
   externalCaptureTrigger,
   liveSignal = null,
 }) => {
@@ -58,7 +61,7 @@ export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraRef = useRef(getSharedCameraController());
   const lastTriggerRef = useRef<number>(externalCaptureTrigger);
-  const lastSignalSeqRef = useRef<number>(liveSignal?.seq ?? 0);
+  const lastSignalSeqRef = useRef<number>(0);
   const abortControllerRef = useRef<AbortController | null>(null);
   const inFlightRef = useRef(false);
   const liveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -68,6 +71,7 @@ export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
     cameraRef.current.isActive ? 'active' : 'idle',
   );
   const [liveScanning, setLiveScanning] = useState(false);
+  const [popupOpen, setPopupOpen] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [capabilities, setCapabilities] = useState<VisionCapabilitiesResponse | null>(null);
@@ -153,12 +157,20 @@ export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
     [onSpeakResult],
   );
 
+  useEffect(() => {
+    if (cameraRef.current.isActive && videoRef.current) {
+      void cameraRef.current.attachToVideo(videoRef.current);
+    }
+  }, [popupOpen, cameraState]);
+
   const handleStartCamera = async () => {
+    setPopupOpen(true);
     await ensureCameraStarted(true);
   };
 
   const handleStopCamera = useCallback(() => {
     setLiveScanning(false);
+    setPopupOpen(false);
     cancelInFlight();
     cameraRef.current.stop(videoRef.current);
     setCameraState('idle');
@@ -301,6 +313,7 @@ export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
     lastSignalSeqRef.current = liveSignal.seq;
 
     if (liveSignal.action === 'start_live' || liveSignal.action === 'resume') {
+      setPopupOpen(true);
       void (async () => {
         const ok = await ensureCameraStarted(false);
         if (ok) {
@@ -366,15 +379,124 @@ export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
           ? 'Surroundings Scene Description'
           : 'Document & Signboard Reader (OCR)';
 
+  const activeStatusLabel = cameraError
+    ? `Error: ${cameraError}`
+    : isAnalyzing
+      ? 'Analyzing camera frame...'
+      : cameraState === 'starting'
+        ? 'Requesting camera permission & starting video...'
+        : liveScanning
+          ? 'Live scanning active · Spoken updates enabled'
+          : cameraState === 'active'
+            ? 'Camera active · Ready'
+            : 'Camera idle';
+
+  const latestSummaryText =
+    objectResult?.spoken_summary ??
+    obstacleResult?.spoken_warning ??
+    surroundingsResult?.spoken_description ??
+    (ocrResult ? (ocrResult.has_text ? ocrResult.extracted_text : ocrResult.spoken_text) : null);
+
   return (
     <section
       aria-label={title}
       className="rounded-2xl border-2 border-teal-500/60 bg-navy-900 p-6 shadow-xl space-y-5 text-white"
     >
+      {popupOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${title} live camera popup`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/90 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-2xl rounded-2xl border-2 border-teal-400 bg-navy-900 p-5 shadow-2xl space-y-4 text-white max-h-[92vh] overflow-y-auto">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-teal-400">
+                  Live Camera Popup · Audio Guidance Active
+                </p>
+                <h3 className="text-xl font-extrabold text-white">{title}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  handleStopCamera();
+                  onStopAndClose?.();
+                }}
+                className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-red-600 px-5 py-2.5 text-base font-bold text-white hover:bg-red-500 transition-colors"
+              >
+                <Square className="h-4 w-4 fill-current" aria-hidden="true" />
+                Stop Scanning
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-navy-700 bg-navy-950 px-4 py-2.5 text-sm">
+              <span className="font-semibold text-teal-300">{activeStatusLabel}</span>
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-softblue-200">
+                <Volume2 className="h-4 w-4 text-teal-400" aria-hidden="true" />
+                Say “Stop scanning” anytime
+              </span>
+            </div>
+
+            <div className="overflow-hidden rounded-xl border border-navy-700 bg-navy-950">
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                muted
+                aria-label="Live camera preview"
+                className={`w-full max-h-72 object-cover ${cameraState === 'active' ? 'block' : 'hidden'}`}
+              />
+              {cameraState !== 'active' && (
+                <div className="flex flex-col items-center justify-center gap-2 py-12 px-4 text-center text-softblue-200">
+                  {cameraState === 'starting' ? (
+                    <Loader2 className="h-10 w-10 animate-spin text-teal-400" aria-hidden="true" />
+                  ) : (
+                    <Camera className="h-10 w-10 text-teal-400" aria-hidden="true" />
+                  )}
+                  <p className="text-base font-medium">{activeStatusLabel}</p>
+                </div>
+              )}
+            </div>
+
+            {latestSummaryText && (
+              <div className="rounded-xl border border-teal-500/50 bg-navy-950 p-4 space-y-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-teal-400">
+                  Detected Output
+                </p>
+                <p className="text-base font-bold text-white whitespace-pre-wrap">
+                  {latestSummaryText}
+                </p>
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={() => setLiveScanning((prev) => !prev)}
+                className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl border-2 border-teal-400 bg-teal-950 px-4 py-2 text-sm font-bold text-teal-200 hover:bg-teal-900"
+              >
+                {liveScanning ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                {liveScanning ? 'Pause Live' : 'Resume Live'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCaptureAndAnalyze()}
+                disabled={isAnalyzing || cameraState !== 'active'}
+                className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-teal-600 px-4 py-2 text-sm font-bold text-white hover:bg-teal-500 disabled:opacity-60"
+              >
+                <ScanEye className="h-4 w-4" />
+                Capture Once
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-sm font-bold uppercase tracking-wider text-teal-400">
-            Phase 4 · Smart Vision Module
+            Smart Vision Module
           </p>
           <h3 className="text-2xl font-bold text-white mt-1">{title}</h3>
         </div>
@@ -388,25 +510,27 @@ export const SmartVisionPanel: React.FC<SmartVisionPanelProps> = ({
         )}
       </div>
 
-      {/* Camera Preview */}
-      <div className="overflow-hidden rounded-xl border border-navy-700 bg-navy-950">
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted
-          aria-label="Live camera preview"
-          className={`w-full max-h-80 object-cover ${cameraState === 'active' ? 'block' : 'hidden'}`}
-        />
-        {cameraState !== 'active' && (
-          <div className="flex flex-col items-center justify-center gap-2 py-12 px-4 text-center text-softblue-200">
-            <Camera className="h-10 w-10 text-teal-400" aria-hidden="true" />
-            <p className="text-base font-medium">
-              Camera is currently off. Select <strong>Start Camera</strong> or upload an image.
-            </p>
-          </div>
-        )}
-      </div>
+      {/* Camera Preview (inline fallback when popup is closed) */}
+      {!popupOpen && (
+        <div className="overflow-hidden rounded-xl border border-navy-700 bg-navy-950">
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            aria-label="Live camera preview"
+            className={`w-full max-h-80 object-cover ${cameraState === 'active' ? 'block' : 'hidden'}`}
+          />
+          {cameraState !== 'active' && (
+            <div className="flex flex-col items-center justify-center gap-2 py-12 px-4 text-center text-softblue-200">
+              <Camera className="h-10 w-10 text-teal-400" aria-hidden="true" />
+              <p className="text-base font-medium">
+                Camera is currently off. Say <strong>“Start live scanning”</strong> or select <strong>Start Camera</strong>.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Accessible Controls */}
       <div className="flex flex-wrap gap-3">

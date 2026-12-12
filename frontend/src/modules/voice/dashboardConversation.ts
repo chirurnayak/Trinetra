@@ -405,16 +405,22 @@ export class DashboardConversationController {
     await this.navigationManager.switchTo(moduleId);
 
     if (moduleId === 'home') {
+      this.visionSignalSeq += 1;
+      this.visionLiveSignal = { action: 'stop', seq: this.visionSignalSeq };
       await this.speakPromptAndListen('Returned to the main dashboard. What would you like to do today?');
       return;
     }
 
     if (moduleId === 'my_profile') {
+      this.visionSignalSeq += 1;
+      this.visionLiveSignal = { action: 'stop', seq: this.visionSignalSeq };
       await this.handleMyProfile({});
       return;
     }
 
     if (moduleId === 'emergency') {
+      this.visionSignalSeq += 1;
+      this.visionLiveSignal = { action: 'stop', seq: this.visionSignalSeq };
       await this.handleEmergencyIntent();
       return;
     }
@@ -448,11 +454,22 @@ export class DashboardConversationController {
       moduleId === 'medicine_assistance' ||
       moduleId === 'prescription_reader'
     ) {
-      this.statusNote = `${label} active. Start camera or upload an image, then say "Scan".`;
+      this.visionSignalSeq += 1;
+      this.visionLiveSignal = { action: 'start_live', seq: this.visionSignalSeq };
+      this.statusNote = `${label} camera active. Hold steady while scanning.`;
       await this.speakPromptAndListen(
-        `${label} opened. Start the camera or upload an image, then say Scan when ready.`,
+        `Opening camera for ${label.toLowerCase()}. Please hold steady.`,
       );
       return;
+    }
+
+    if (
+      moduleId === 'navigation' ||
+      moduleId === 'medicine_reminders' ||
+      moduleId === 'healthcare_assistance'
+    ) {
+      this.visionSignalSeq += 1;
+      this.visionLiveSignal = { action: 'stop', seq: this.visionSignalSeq };
     }
 
     if (moduleId === 'medicine_reminders') {
@@ -480,6 +497,16 @@ export class DashboardConversationController {
   public async announceVisionResult(text: string): Promise<void> {
     this.latestVisionSummary = text;
     await this.speakPromptAndListen(text);
+  }
+
+  public async stopActiveVisionAndReturnHome(
+    spokenMessage = 'Scanning stopped. What would you like to do next?',
+  ): Promise<void> {
+    this.visionSignalSeq += 1;
+    this.visionLiveSignal = { action: 'stop', seq: this.visionSignalSeq };
+    this.statusNote = 'Scanning stopped.';
+    await this.navigationManager.returnToDashboard();
+    await this.speakPromptAndListen(spokenMessage);
   }
 
   public updateLatestVisionContext(summary: string, detections: DetectedObject[] = []): void {
@@ -511,10 +538,7 @@ export class DashboardConversationController {
       this.activeModule === 'read_text'
     ) {
       if (/\b(stop scanning|stop camera)\b/i.test(trimmed)) {
-        this.visionSignalSeq += 1;
-        this.visionLiveSignal = { action: 'stop', seq: this.visionSignalSeq };
-        this.statusNote = 'Scanning stopped.';
-        await this.speakPromptAndListen('Scanning stopped.');
+        await this.stopActiveVisionAndReturnHome();
         return;
       }
       if (/\b(pause scanning|pause)\b/i.test(trimmed)) {
@@ -630,8 +654,7 @@ export class DashboardConversationController {
     }
 
     if (result.intent === 'cancel') {
-      await this.navigationManager.returnToDashboard();
-      await this.speakPromptAndListen('Stopped. What would you like to do today?');
+      await this.stopActiveVisionAndReturnHome('Stopped. What would you like to do today?');
       return;
     }
 
@@ -663,16 +686,18 @@ export class DashboardConversationController {
       case 'obstacle_detection':
       case 'read_text':
       case 'medicine_assistance':
-      case 'prescription_reader':
-      case 'healthcare_assistance':
-        if (
-          result.source === 'gemini' &&
-          result.requiresCamera &&
-          result.confirmationPrompt &&
-          this.activeModule !== result.intent
-        ) {
-          const target = result.intent;
-          const prompt = result.confirmationPrompt;
+      case 'prescription_reader': {
+        const target = result.intent;
+        if (this.activeModule !== target) {
+          const defaultPrompts: Record<string, string> = {
+            object_detection: 'Would you like me to open the camera and start live object detection?',
+            obstacle_detection: 'Would you like me to open the camera and check for obstacles ahead?',
+            surroundings: 'Would you like me to open the camera and describe your surroundings?',
+            read_text: 'Would you like me to open the camera and start live text scanning?',
+            medicine_assistance: 'Would you like me to open the camera to scan the medicine label?',
+            prescription_reader: 'Would you like me to open the camera to read your prescription?',
+          };
+          const prompt = result.confirmationPrompt || defaultPrompts[target];
           this.engine.setPendingConfirmation({
             prompt,
             actionLabel: `Open ${target.replace(/_/g, ' ')}`,
@@ -685,6 +710,11 @@ export class DashboardConversationController {
           await this.speakPromptAndListen(prompt);
           return;
         }
+        await this.selectModule(target);
+        return;
+      }
+
+      case 'healthcare_assistance':
         await this.selectModule(result.intent);
         return;
 

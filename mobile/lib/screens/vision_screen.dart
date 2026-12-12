@@ -362,6 +362,24 @@ class _VisionScreenState extends State<VisionScreen> with WidgetsBindingObserver
             ],
           ),
           const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: TrinetraColors.danger,
+                foregroundColor: TrinetraColors.white,
+              ),
+              onPressed: () {
+                _stopLiveLoop();
+                widget.api.cancelVisionUploads();
+                widget.voice.speak('Scanning stopped.');
+                Navigator.of(context).popUntil((r) => r.isFirst);
+              },
+              icon: const Icon(Icons.stop_rounded),
+              label: const Text('Stop Scanning'),
+            ),
+          ),
+          const SizedBox(height: 10),
           OutlinedButton.icon(
             onPressed: _pickAndUpload,
             style: OutlinedButton.styleFrom(minimumSize: const Size(double.infinity, 50)),

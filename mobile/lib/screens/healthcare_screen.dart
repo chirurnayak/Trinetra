@@ -9,8 +9,14 @@ import '../widgets/voice_overlay_bar.dart';
 class HealthcareScreen extends StatefulWidget {
   final ApiService api;
   final VoiceAssistant voice;
+  final String? autoScanMode;
 
-  const HealthcareScreen({super.key, required this.api, required this.voice});
+  const HealthcareScreen({
+    super.key,
+    required this.api,
+    required this.voice,
+    this.autoScanMode,
+  });
 
   @override
   State<HealthcareScreen> createState() => _HealthcareScreenState();
@@ -31,6 +37,15 @@ class _HealthcareScreenState extends State<HealthcareScreen> {
   void initState() {
     super.initState();
     _loadReminders();
+    if (widget.autoScanMode != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _scanMedicineOrPrescription(
+            isPrescription: widget.autoScanMode == 'prescription',
+          );
+        }
+      });
+    }
   }
 
   @override

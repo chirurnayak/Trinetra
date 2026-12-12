@@ -7,6 +7,7 @@ import {
   Loader2,
   Pill,
   ShieldAlert,
+  Square,
   Upload,
   Volume2,
 } from 'lucide-react';
@@ -21,7 +22,8 @@ import type {
   PrescriptionReadResponse,
   PrescriptionRecord,
 } from '../../types/healthcare';
-import { CameraController, type CameraPermissionState } from '../vision/cameraCapture';
+import { getSharedCameraController, type CameraPermissionState } from '../vision/cameraCapture';
+import type { VisionLiveSignal } from '../voice/dashboardConversation';
 
 export type MedicineVisionMode = 'medicine_assistance' | 'prescription_reader';
 
@@ -29,21 +31,29 @@ interface MedicineAndPrescriptionPanelProps {
   mode: MedicineVisionMode;
   idToken: string | null;
   onSpeakResult: (text: string) => Promise<void>;
+  onStopAndClose?: () => void;
   externalCaptureTrigger: number;
+  liveSignal?: VisionLiveSignal | null;
 }
 
 export const MedicineAndPrescriptionPanel: React.FC<MedicineAndPrescriptionPanelProps> = ({
   mode,
   idToken,
   onSpeakResult,
+  onStopAndClose,
   externalCaptureTrigger,
+  liveSignal = null,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const cameraRef = useRef<CameraController>(new CameraController());
+  const cameraRef = useRef(getSharedCameraController());
   const lastTriggerRef = useRef<number>(externalCaptureTrigger);
+  const lastSignalSeqRef = useRef<number>(0);
 
-  const [cameraState, setCameraState] = useState<CameraPermissionState>('idle');
+  const [cameraState, setCameraState] = useState<CameraPermissionState>(() =>
+    cameraRef.current.isActive ? 'active' : 'idle',
+  );
+  const [popupOpen, setPopupOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -67,7 +77,14 @@ export const MedicineAndPrescriptionPanel: React.FC<MedicineAndPrescriptionPanel
     };
   }, []);
 
+  useEffect(() => {
+    if (cameraRef.current.isActive && videoRef.current) {
+      void cameraRef.current.attachToVideo(videoRef.current);
+    }
+  }, [popupOpen, cameraState]);
+
   const handleStartCamera = async () => {
+    setPopupOpen(true);
     setCameraState('starting');
     setError(null);
     try {
@@ -85,6 +102,7 @@ export const MedicineAndPrescriptionPanel: React.FC<MedicineAndPrescriptionPanel
   };
 
   const handleStopCamera = () => {
+    setPopupOpen(false);
     cameraRef.current.stop(videoRef.current);
     setCameraState('idle');
   };
@@ -139,6 +157,38 @@ export const MedicineAndPrescriptionPanel: React.FC<MedicineAndPrescriptionPanel
   };
 
   useEffect(() => {
+    if (!liveSignal || liveSignal.seq === lastSignalSeqRef.current) return;
+    lastSignalSeqRef.current = liveSignal.seq;
+
+    if (liveSignal.action === 'start_live' || liveSignal.action === 'resume') {
+      setPopupOpen(true);
+      setCameraState('starting');
+      setError(null);
+      void (async () => {
+        try {
+          await cameraRef.current.start(videoRef.current);
+          setCameraState('active');
+          await new Promise((r) => setTimeout(r, 700));
+          if (cameraRef.current.isActive && videoRef.current) {
+            const blob = await cameraRef.current.captureFrameBlob(videoRef.current, {
+              maxDimension: 1024,
+              quality: 0.84,
+            });
+            await analyzeImage(blob);
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Unable to start camera.';
+          setCameraState('error');
+          setError(msg);
+          await onSpeakResult(msg);
+        }
+      })();
+    } else if (liveSignal.action === 'stop') {
+      handleStopCamera();
+    }
+  });
+
+  useEffect(() => {
     if (externalCaptureTrigger !== lastTriggerRef.current) {
       lastTriggerRef.current = externalCaptureTrigger;
       void handleCapture();
@@ -179,9 +229,88 @@ export const MedicineAndPrescriptionPanel: React.FC<MedicineAndPrescriptionPanel
       aria-label={mode === 'medicine_assistance' ? 'Medicine Identification' : 'Prescription Reader'}
       className="rounded-2xl border-2 border-teal-500/60 bg-navy-900 p-6 shadow-xl space-y-5"
     >
+      {popupOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Healthcare live camera popup"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/90 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-2xl rounded-2xl border-2 border-teal-400 bg-navy-900 p-5 shadow-2xl space-y-4 text-white max-h-[92vh] overflow-y-auto">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-teal-400">
+                  Healthcare Camera Popup · Audio Guidance Active
+                </p>
+                <h3 className="text-xl font-extrabold text-white">
+                  {mode === 'medicine_assistance'
+                    ? 'Medicine Packaging Identification'
+                    : 'Prescription Reader'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  handleStopCamera();
+                  onStopAndClose?.();
+                }}
+                className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-red-600 px-5 py-2.5 text-base font-bold text-white hover:bg-red-500"
+              >
+                <Square className="h-4 w-4 fill-current" aria-hidden="true" />
+                Stop Scanning
+              </button>
+            </div>
+
+            <div className="overflow-hidden rounded-xl border border-navy-700 bg-navy-950">
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                muted
+                aria-label="Healthcare camera preview"
+                className={`w-full max-h-72 object-cover ${cameraState === 'active' ? 'block' : 'hidden'}`}
+              />
+              {cameraState !== 'active' && (
+                <div className="flex flex-col items-center justify-center gap-2 py-12 px-4 text-center text-softblue-200">
+                  {cameraState === 'starting' ? (
+                    <Loader2 className="h-10 w-10 animate-spin text-teal-400" aria-hidden="true" />
+                  ) : (
+                    <Pill className="h-9 w-9 text-teal-400" aria-hidden="true" />
+                  )}
+                  <p className="text-base">{error ?? 'Starting camera for healthcare scan...'}</p>
+                </div>
+              )}
+            </div>
+
+            {(medicineResult || rxResult) && (
+              <div className="rounded-xl border border-teal-500/50 bg-navy-950 p-4 space-y-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-teal-400">
+                  Extracted Result
+                </p>
+                <p className="text-base font-bold text-white">
+                  {medicineResult?.spoken_summary ?? rxResult?.spoken_summary}
+                </p>
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={() => void handleCapture()}
+                disabled={busy || cameraState !== 'active'}
+                className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-teal-600 px-4 py-2 text-sm font-bold text-white hover:bg-teal-500 disabled:opacity-60"
+              >
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />}
+                {busy ? 'Analyzing...' : 'Scan Again'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div>
         <p className="text-sm font-bold uppercase tracking-wider text-teal-400">
-          Phase 5 · Healthcare Assistance
+          Healthcare Assistance
         </p>
         <h3 className="text-2xl font-bold text-white mt-1">
           {mode === 'medicine_assistance'
@@ -193,23 +322,25 @@ export const MedicineAndPrescriptionPanel: React.FC<MedicineAndPrescriptionPanel
         </p>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-navy-700 bg-navy-950">
-        <video
-          ref={videoRef}
-          playsInline
-          muted
-          aria-label="Healthcare camera preview"
-          className={`w-full max-h-72 object-cover ${cameraState === 'active' ? 'block' : 'hidden'}`}
-        />
-        {cameraState !== 'active' && (
-          <div className="flex flex-col items-center justify-center gap-2 py-10 px-4 text-center text-softblue-200">
-            <Pill className="h-9 w-9 text-teal-400" aria-hidden="true" />
-            <p className="text-base">
-              Start the camera or upload a photo of your {mode === 'medicine_assistance' ? 'medicine packaging' : 'prescription'}.
-            </p>
-          </div>
-        )}
-      </div>
+      {!popupOpen && (
+        <div className="overflow-hidden rounded-xl border border-navy-700 bg-navy-950">
+          <video
+            ref={videoRef}
+            playsInline
+            muted
+            aria-label="Healthcare camera preview"
+            className={`w-full max-h-72 object-cover ${cameraState === 'active' ? 'block' : 'hidden'}`}
+          />
+          {cameraState !== 'active' && (
+            <div className="flex flex-col items-center justify-center gap-2 py-10 px-4 text-center text-softblue-200">
+              <Pill className="h-9 w-9 text-teal-400" aria-hidden="true" />
+              <p className="text-base">
+                Start the camera or upload a photo of your {mode === 'medicine_assistance' ? 'medicine packaging' : 'prescription'}.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-3">
         {cameraState !== 'active' ? (

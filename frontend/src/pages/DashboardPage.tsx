@@ -347,6 +347,7 @@ export const DashboardPage: React.FC = () => {
             onVisionUpdate={(summary, detections) =>
               dashboardController.updateLatestVisionContext(summary, detections ?? [])
             }
+            onStopAndClose={() => void dashboardController.stopActiveVisionAndReturnHome()}
             onSpeakResult={(text) => dashboardController.announceVisionResult(text)}
           />
         )}
@@ -362,6 +363,8 @@ export const DashboardPage: React.FC = () => {
             }
             idToken={authController.getIdToken()}
             externalCaptureTrigger={dashSnapshot.visionCaptureCounter}
+            liveSignal={dashSnapshot.visionLiveSignal}
+            onStopAndClose={() => void dashboardController.stopActiveVisionAndReturnHome()}
             onSpeakResult={(text) => dashboardController.announceVisionResult(text)}
           />
         )}
