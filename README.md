@@ -1,40 +1,124 @@
-# Trinetra — AI-Powered Healthcare & Assistive Technology Platform
+# 🔱 Trinetra — See the World Through a Smarter Voice
 
-Trinetra is a voice-first, high-contrast, screen-reader-accessible platform for blind and visually impaired individuals.
+<p align="center">
+  <b>An AI-powered assistive application designed to make everyday life more accessible for people with visual impairments.</b>
+</p>
 
-## Implemented Capabilities (Final Prototype)
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Web%20%7C%20Android-blue" />
+  <img src="https://img.shields.io/badge/AI-Gemini-purple" />
+  <img src="https://img.shields.io/badge/Focus-Accessibility-green" />
+  <img src="https://img.shields.io/badge/Status-In%20Development-orange" />
+</p>
 
-- **Centralized Voice Engine**: `SPEAK → LISTEN → UNDERSTAND → CONFIRM → EXECUTE → SPEAK RESULT → LISTEN AGAIN` state machine (`IDLE`, `SPEAKING`, `LISTENING`, `PROCESSING`, `CONFIRMING`, `ERROR`), ElevenLabs neural TTS proxy with browser synthesis fallback, mic/TTS conflict prevention, silence detection, retries, and Spacebar shortcut (never bypasses security confirmations).
-- **Voice Registration & Firebase Phone OTP Login**: Spoken name & E.164 mobile capture with digit-by-digit confirmation, Firebase SMS OTP verification, and Firestore user profile persistence.
-- **Voice-Controlled Main Dashboard**: Multi-turn context memory, Gemini + rule-based intent classification, verified profile readback, emergency contacts, and speech speed preferences.
-- **Smart Vision**: Device camera & image upload YOLO object detection (with left/front/right direction), cautious obstacle warnings, and Google Cloud Vision OCR.
-- **Healthcare & Medicine Reminders**: Packaging identification against saved prescriptions, prescription reader with verification warnings, Firestore-persisted medicine reminders with foreground spoken + browser notifications, OpenStreetMap clinic search, and provider-pending appointment requests.
-- **Emergency SOS & Live GPS**: Voice-confirmed SOS, 5-second accidental-trigger cancellation countdown, live GPS tracking (`watchPosition`), Twilio SMS dispatch with honest delivery reporting, and `tel:112` / `sms:` actions.
-- **Passenger & Driver Bus Booking**: Voice route confirmation, live Firestore seat-checked bookings & cancellations, Driver Portal (registration, routes, seat availability, passenger bookings), and clearly-labelled demonstration routes.
+---
+
+## About Trinetra
+
+Trinetra is an AI-powered, voice-first assistive application developed to help visually impaired individuals interact with their surroundings more independently.
+
+By combining artificial intelligence, computer vision, speech recognition, and location-based services, Trinetra transforms everyday visual information into meaningful audio guidance.
+
+Users can interact with the application through natural voice commands to identify objects, read printed text, access healthcare assistance, and navigate nearby places.
+
+## Key Features
+
+| Feature | Description |
+|---|---|
+| 🎙️ **Voice-First Assistant** | Interact with Trinetra using natural spoken commands. |
+| 👁️ **Object Detection** | Identify objects and understand the surrounding environment. |
+| 🚧 **Obstacle Awareness** | Detect potential obstacles and provide audio warnings. |
+| 📖 **Text Recognition (OCR)** | Read signboards, documents, prescriptions, and printed text aloud. |
+| 💊 **Healthcare Assistance** | Read medicine labels and prescriptions, with medicine reminders. |
+| 🧭 **Smart Navigation** | Use GPS-based navigation and discover nearby hospitals and pharmacies. |
+| 🆘 **Emergency SOS** | Share location and contact designated emergency contacts. |
+| 🔊 **Audio Guidance** | Receive spoken feedback and instructions throughout the experience. |
+
+## How It Works
+
+1. **Speak:** The user gives a natural voice command.
+2. **Understand:** The AI assistant interprets the user's intent.
+3. **Process:** Trinetra activates the appropriate feature.
+4. **Assist:** Relevant AI, vision, OCR, or location services process the request.
+5. **Respond:** The system delivers information through voice output.
+
+## Technology Stack
+
+- **Frontend:** Web Technologies
+- **Mobile Application:** Flutter & Dart
+- **AI Intelligence:** Google Gemini API
+- **Computer Vision:** Image Processing & Object Detection
+- **Text Recognition:** OCR
+- **Speech Interaction:** Speech-to-Text & Text-to-Speech
+- **Backend:** API-based architecture
+- **Database:** Application database
+- **Location Services:** GPS & Maps Integration
 
 ## Project Structure
 
-- `frontend/`: React + TypeScript + Vite + Tailwind CSS application.
-- `backend/`: Python + FastAPI + Firebase Admin + Ultralytics YOLO REST API.
-- `documentation/`: Architecture, testing plan, and final prototype report.
-
-## Running Locally
-
-### 1. Backend (FastAPI)
-
-```powershell
-cd backend
-copy .env.example .env
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+```text
+Trinetra/
+│
+├── mobile/                 # Flutter Android application
+│   ├── lib/
+│   │   ├── screens/        # Application screens
+│   │   ├── services/       # API, voice and feature services
+│   │   ├── widgets/        # Reusable UI components
+│   │   └── main.dart       # Application entry point
+│   ├── android/            # Android configuration
+│   └── pubspec.yaml        # Flutter dependencies
+│
+├── backend/                # Backend services and APIs
+├── web/                    # Web application
+├── README.md
+└── .gitignore
 ```
 
-### 2. Frontend (Vite + React)
+## Getting Started
 
-```powershell
-cd frontend
-copy .env.example .env
-npm run dev
+### Prerequisites
+
+- Git
+- Flutter SDK
+- Android Studio
+- Visual Studio Code (recommended)
+- Required API credentials for configured AI and backend services
+
+### Installation
+
+**1. Clone the repository**
+
+```bash
+git clone <YOUR_REPOSITORY_URL>
+cd Trinetra
 ```
 
-Open `http://localhost:5173` in Chrome or Edge for full Web Speech API support.
-abcd
+**2. Navigate to the Flutter application**
+
+```bash
+cd mobile
+```
+
+**3. Install dependencies**
+
+```bash
+flutter pub get
+```
+
+**4. Connect an Android device or emulator**
+
+```bash
+flutter devices
+```
+
+**5. Run the application**
+
+```bash
+flutter run
+```
+
+### Environment Configuration
+
+Configure the required API keys and backend credentials using environment variables.
+
+**Important:** Never commit API keys, passwords, database credentials, or other sensitive information to GitHub.
