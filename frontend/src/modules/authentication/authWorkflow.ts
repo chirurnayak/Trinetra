@@ -108,7 +108,42 @@ export class AuthWorkflowController {
 
   public updateUserProfile(profile: UserProfile): void {
     this.userProfile = profile;
+    this.fullName = profile.full_name;
     this.emit();
+  }
+
+  public setVoiceUserName(name: string): UserProfile {
+    const cleaned = normalizeSpokenName(name) || name.trim() || 'User';
+    const slug = cleaned
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    const uid = `visionassist-${slug || 'user'}`;
+    const nowIso = new Date().toISOString();
+    const updated: UserProfile = {
+      ...(this.userProfile ?? {
+        user_id: uid,
+        full_name: cleaned,
+        phone_number: '+910000000000',
+        registration_timestamp: nowIso,
+        last_login_at: nowIso,
+        emergency_contacts: [],
+        preferences: {
+          speech_rate: 0.96,
+          prefer_elevenlabs: true,
+          high_contrast: true,
+        },
+        auth_provider: 'voice_onboarding',
+      }),
+      user_id: uid,
+      full_name: cleaned,
+      last_login_at: nowIso,
+    };
+    this.userProfile = updated;
+    this.fullName = cleaned;
+    this.sessionToken = `trinetra-profile:${uid}`;
+    this.emit();
+    return updated;
   }
 
   public subscribe(listener: AuthListener): () => void {

@@ -54,7 +54,9 @@ describe('DashboardConversationController (Phase 3)', () => {
     const { engine, controller, spoken } = createTestDashboard();
 
     await controller.greetAfterAuth('logged_in');
-    expect(spoken[0]).toBe('Welcome back, Vikram Nair. What would you like to do today?');
+    expect(spoken[0]).toBe(
+      'Hello Vikram Nair! How can I help you today? Tell me what task you would like me to perform.',
+    );
 
     // Navigation retains destination context
     await engine.submitManualText('Navigate to Apollo Hospital');
@@ -278,7 +280,7 @@ describe('DashboardConversationController (Phase 3)', () => {
     // Help & Repeat
     await engine.submitManualText('Help');
     const helpPrompt = spoken[spoken.length - 1];
-    expect(helpPrompt).toContain('Surroundings');
+    expect(helpPrompt).toContain('Describe my surroundings');
 
     await engine.submitManualText('Repeat');
     expect(spoken[spoken.length - 1]).toBe(helpPrompt);

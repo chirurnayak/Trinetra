@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext } from '../context/AuthContext';
@@ -6,7 +6,7 @@ import { VoiceProvider } from '../context/VoiceContext';
 import type { AuthWorkflowController, AuthWorkflowSnapshot } from '../modules/authentication';
 import { DashboardPage } from './DashboardPage';
 
-describe('DashboardPage Accessible Voice UI (Phase 3)', () => {
+describe('DashboardPage Minimal Voice-First UI', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.spyOn(globalThis, 'fetch').mockResolvedValue({
@@ -22,7 +22,7 @@ describe('DashboardPage Accessible Voice UI (Phase 3)', () => {
     } as Response);
   });
 
-  it('renders authenticated greeting header and all core module cards', async () => {
+  it('renders VisionAssist branding, status indicator, mic button, and stop/emergency controls', async () => {
     const authSnapshot: AuthWorkflowSnapshot = {
       mode: 'authenticated',
       step: 'completed',
@@ -36,7 +36,7 @@ describe('DashboardPage Accessible Voice UI (Phase 3)', () => {
         registration_timestamp: '2026-12-11T10:00:00Z',
         last_login_at: '2026-12-11T13:00:00Z',
         emergency_contacts: [],
-        auth_provider: 'voice_profile',
+        auth_provider: 'voice_onboarding',
       },
       statusMessage: null,
       errorMessage: null,
@@ -45,7 +45,7 @@ describe('DashboardPage Accessible Voice UI (Phase 3)', () => {
     };
 
     const mockAuthController = {
-      getIdToken: () => 'mock-token',
+      getIdToken: () => 'trinetra-profile:uid-meera',
       updateUserProfile: vi.fn(),
       signOut: vi.fn().mockResolvedValue(undefined),
     } as unknown as AuthWorkflowController;
@@ -53,23 +53,19 @@ describe('DashboardPage Accessible Voice UI (Phase 3)', () => {
     render(
       <VoiceProvider>
         <AuthContext.Provider value={{ controller: mockAuthController, authSnapshot }}>
-          <MemoryRouter initialEntries={['/dashboard']}>
+          <MemoryRouter initialEntries={['/']}>
             <Routes>
-              <Route path="/dashboard" element={<DashboardPage />} />
+              <Route path="/" element={<DashboardPage />} />
             </Routes>
           </MemoryRouter>
         </AuthContext.Provider>
       </VoiceProvider>,
     );
 
-    expect(screen.getByText(/Signed in as Meera Iyer/i)).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /Object Detection/i }).length).toBeGreaterThanOrEqual(1);
-    expect(screen.queryByRole('button', { name: /Bus Booking/i })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /Emergency/i }).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByRole('button', { name: /My Profile/i }).length).toBeGreaterThanOrEqual(1);
-
-    await waitFor(() => {
-      expect(screen.getByText('Backend Connected')).toBeInTheDocument();
-    });
+    expect(screen.getByRole('heading', { name: 'VisionAssist' })).toBeInTheDocument();
+    expect(screen.getByText(/Hello, Meera Iyer/i)).toBeInTheDocument();
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Stop current task or speech/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Emergency SOS/i })).toBeInTheDocument();
   });
 });

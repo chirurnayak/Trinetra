@@ -169,7 +169,7 @@ export interface DashboardControllerOptions {
 }
 
 const HELP_DASHBOARD_PROMPT =
-  'You can say Surroundings, Object Detection, Obstacle Detection, Read Text, Medicine Assistance, Prescription Reader, Medicine Reminders, Emergency, Navigation, My Profile, Go Back, Return to Dashboard, or Exit.';
+  'You can say Start object detection, Read text, Describe my surroundings, Start navigation, Check for obstacles, Repeat, Stop, Go back, or Emergency.';
 
 export class DashboardConversationController {
   private readonly engine: VoiceEngine;
@@ -183,6 +183,7 @@ export class DashboardConversationController {
   private readonly navigationManager: NavigationManager;
 
   private activeModule: DashboardModuleId = 'home';
+  private awaitingName = false;
   private memory: Record<string, string> = {};
   private history: ConversationTurnPayload[] = [];
   private lastPrompt = 'What would you like to do today?';
@@ -389,13 +390,27 @@ export class DashboardConversationController {
     }
   }
 
-  public async greetAfterAuth(reason: 'registered' | 'logged_in'): Promise<void> {
+  public async startVoiceOnboarding(): Promise<void> {
     this.activeModule = 'home';
     this.profileSubStep = 'none';
+    this.awaitingName = true;
+    await this.speakPromptAndListen(
+      'Welcome to VisionAssist. I am your personal vision assistant. May I know your name?',
+    );
+  }
+
+  public async greetAfterAuth(reason: 'registered' | 'logged_in'): Promise<void> {
+    if (this.userProfile.auth_provider === 'direct_access') {
+      await this.startVoiceOnboarding();
+      return;
+    }
+    this.activeModule = 'home';
+    this.profileSubStep = 'none';
+    this.awaitingName = false;
     const greeting =
       reason === 'registered'
-        ? `Registration successful. Welcome to Trinetra, ${this.userProfile.full_name}. What would you like to do today?`
-        : `Welcome back, ${this.userProfile.full_name}. What would you like to do today?`;
+        ? `Hello ${this.userProfile.full_name}! How can I help you today? Tell me what task you would like me to perform.`
+        : `Hello ${this.userProfile.full_name}! How can I help you today? Tell me what task you would like me to perform.`;
     await this.speakPromptAndListen(greeting);
   }
 
@@ -439,13 +454,13 @@ export class DashboardConversationController {
       this.visionLiveSignal = { action: 'start_live', seq: this.visionSignalSeq };
       const startPhrase =
         moduleId === 'object_detection'
-          ? 'Opening camera. Object detection started.'
+          ? 'Object detection activated. Starting camera. Please point your camera towards your surroundings.'
           : moduleId === 'obstacle_detection'
-            ? 'Opening camera. Obstacle detection started.'
+            ? 'Obstacle detection activated. Starting camera. Please point your camera ahead.'
             : moduleId === 'read_text'
-              ? 'Opening camera. Scanning for text.'
-              : 'Opening camera. Describing your surroundings.';
-      this.statusNote = `${label} live scanning active. Say "Pause scanning", "Stop scanning", or "Take a photo".`;
+              ? 'Text recognition activated. Starting camera. Please point your camera at the text.'
+              : 'Scene description activated. Starting camera. Please point your camera towards your surroundings.';
+      this.statusNote = `${label} live scanning active. Say "Stop" when finished.`;
       await this.speakPromptAndListen(startPhrase);
       return;
     }
@@ -524,6 +539,38 @@ export class DashboardConversationController {
     if (this.emergencyCountdownActive && /\b(cancel|stop|abort|no)\b/i.test(trimmed)) {
       this.cancelEmergencyCountdown(true);
       return;
+    }
+
+    if (this.awaitingName) {
+      const quickIntent = await recognizeIntent({
+        transcript: trimmed,
+        context: 'onboarding_name',
+        expectedType: 'command',
+        history: this.history,
+        memory: this.memory,
+        useBackend: false,
+      });
+      if (quickIntent.intent === 'unknown') {
+        const extractedName = normalizeSpokenName(trimmed);
+        if (extractedName) {
+          this.awaitingName = false;
+          this.userProfile = {
+            ...this.userProfile,
+            full_name: extractedName,
+            auth_provider: 'voice_onboarding',
+          };
+          this.onProfileUpdated(this.userProfile);
+          await this.speakPromptAndListen(
+            `Hello ${extractedName}! How can I help you today? Tell me what task you would like me to perform.`,
+          );
+          return;
+        }
+        await this.speakPromptAndListen(
+          'Sorry, I did not catch your name. Please tell me your name.',
+        );
+        return;
+      }
+      this.awaitingName = false;
     }
 
     if (this.profileSubStep !== 'none') {
@@ -687,30 +734,7 @@ export class DashboardConversationController {
       case 'read_text':
       case 'medicine_assistance':
       case 'prescription_reader': {
-        const target = result.intent;
-        if (this.activeModule !== target) {
-          const defaultPrompts: Record<string, string> = {
-            object_detection: 'Would you like me to open the camera and start live object detection?',
-            obstacle_detection: 'Would you like me to open the camera and check for obstacles ahead?',
-            surroundings: 'Would you like me to open the camera and describe your surroundings?',
-            read_text: 'Would you like me to open the camera and start live text scanning?',
-            medicine_assistance: 'Would you like me to open the camera to scan the medicine label?',
-            prescription_reader: 'Would you like me to open the camera to read your prescription?',
-          };
-          const prompt = result.confirmationPrompt || defaultPrompts[target];
-          this.engine.setPendingConfirmation({
-            prompt,
-            actionLabel: `Open ${target.replace(/_/g, ' ')}`,
-            isSecurityConfirmation: false,
-            onConfirm: async () => {
-              await this.selectModule(target);
-            },
-            onCancel: async () => 'Cancelled. What would you like to do instead?',
-          });
-          await this.speakPromptAndListen(prompt);
-          return;
-        }
-        await this.selectModule(target);
+        await this.selectModule(result.intent);
         return;
       }
 

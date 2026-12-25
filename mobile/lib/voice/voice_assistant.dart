@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -50,7 +51,7 @@ class VoiceAssistant extends ChangeNotifier with WidgetsBindingObserver {
   String _lastSpoken = '';
   String _lastHeard = '';
   String? _errorMessage;
-  bool _continuousMode = false;
+  bool _continuousMode = true;
   bool _maskNextTranscript = false;
   bool _sttInitialized = false;
   bool _isDisposed = false;
@@ -162,6 +163,15 @@ class VoiceAssistant extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  void _announceForScreenReader(String message) {
+    if (_isDisposed || message.trim().isEmpty) return;
+    try {
+      SemanticsService.announce(message, TextDirection.ltr);
+    } catch (_) {
+      // Ignore in unit test environments without a semantics binding.
+    }
+  }
+
   void _setStatus(VoiceStatus next, {String? error}) {
     if (_isDisposed) return;
     _status = next;
@@ -183,13 +193,14 @@ class VoiceAssistant extends ChangeNotifier with WidgetsBindingObserver {
 
     _lastSpoken = trimmed;
     _setStatus(VoiceStatus.speaking);
+    _announceForScreenReader(trimmed);
     _speechCompleter = Completer<void>();
 
     try {
       await _tts.speak(trimmed);
       if (!_speechCompleter!.isCompleted) {
         await _speechCompleter!.future.timeout(
-          const Duration(seconds: 20),
+          const Duration(seconds: 25),
           onTimeout: () {},
         );
       }
@@ -203,18 +214,28 @@ class VoiceAssistant extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     if (forceListenAfter || (resumeAfter && _continuousMode)) {
-      await Future.delayed(const Duration(milliseconds: 260));
-      await startListening();
+      await Future.delayed(const Duration(milliseconds: 300));
+      if (!_isDisposed && _status != VoiceStatus.speaking) {
+        await startListening();
+      }
     }
   }
 
   Future<void> speakAndListen(String text) => speak(text, forceListenAfter: true);
 
+  Future<void> readLastOcrAgain() async {
+    if (_latestOcrText.trim().isNotEmpty) {
+      await speak(_latestOcrText, forceListenAfter: true);
+    } else {
+      await repeatLast();
+    }
+  }
+
   Future<void> repeatLast() async {
     if (_lastSpoken.isNotEmpty) {
-      await speak(_lastSpoken, resumeAfter: _continuousMode);
+      await speak(_lastSpoken, forceListenAfter: _continuousMode);
     } else {
-      await speak('Nothing has been spoken yet.', resumeAfter: _continuousMode);
+      await speak('Nothing has been spoken yet.', forceListenAfter: _continuousMode);
     }
   }
 
@@ -252,7 +273,17 @@ class VoiceAssistant extends ChangeNotifier with WidgetsBindingObserver {
           }
         },
         onError: (err) {
-          _setStatus(VoiceStatus.error, error: err.errorMsg);
+          final msg = err.errorMsg.toLowerCase();
+          if (msg.contains('no_match') ||
+              msg.contains('speech_timeout') ||
+              msg.contains('error_no_match') ||
+              msg.contains('error_speech_timeout')) {
+            _setStatus(VoiceStatus.idle);
+            _announceForScreenReader('Did not hear speech. Tap microphone to speak.');
+          } else {
+            _setStatus(VoiceStatus.error, error: err.errorMsg);
+            _announceForScreenReader('Speech recognition error: ${err.errorMsg}');
+          }
         },
       );
     }

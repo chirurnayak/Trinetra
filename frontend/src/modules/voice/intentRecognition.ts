@@ -77,7 +77,7 @@ const LOCAL_RULES: LocalRule[] = [
   },
   {
     intent: 'help',
-    patterns: [/\bhelp\b/i, /\bwhat can i say\b/i, /\boptions\b/i, /\bcommands\b/i, /\bmenu\b/i],
+    patterns: [/\bhelp\b/i, /\bwhat can you do\b/i, /\bwhat can i say\b/i, /\boptions\b/i, /\bcommands\b/i, /\bmenu\b/i],
     confidence: 0.9,
     needsConfirmation: false,
   },
@@ -102,7 +102,7 @@ const LOCAL_RULES: LocalRule[] = [
   {
     intent: 'cancel',
     patterns: [
-      /\bstop (?:obstacle detection|object detection|navigation|listening)\b/i,
+      /\bstop (?:reading|scanning|obstacle detection|object detection|navigation|listening)\b/i,
       /\bcancel\b/i,
       /\bstop\b/i,
       /\bnever mind\b/i,
@@ -114,6 +114,8 @@ const LOCAL_RULES: LocalRule[] = [
     intent: 'surroundings',
     patterns: [
       /\bsurroundings\b/i,
+      /\bscene description\b/i,
+      /\bdescribe scene\b/i,
       /\bwhat is happening around me\b/i,
       /\bdescribe my surroundings\b/i,
       /\bshow my surroundings\b/i,

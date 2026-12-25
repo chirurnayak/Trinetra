@@ -46,6 +46,24 @@ class ApiService {
         _cachedProfile = null;
       }
     }
+    _sessionToken ??= 'trinetra-profile:visionassist-user';
+  }
+
+  Future<void> saveVoiceUser(String name) async {
+    final cleaned = name.trim().isEmpty ? 'User' : name.trim();
+    final slug = cleaned
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    final uid = 'visionassist-${slug.isEmpty ? 'user' : slug}';
+    final profile = <String, dynamic>{
+      'user_id': uid,
+      'full_name': cleaned,
+      'phone_number': '+910000000000',
+      'session_token': 'trinetra-profile:$uid',
+      'emergency_contacts': _cachedProfile?['emergency_contacts'] ?? const [],
+    };
+    await saveSession(profile);
   }
 
   Future<void> setBaseUrl(String url) async {

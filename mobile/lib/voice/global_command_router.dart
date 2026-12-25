@@ -15,6 +15,7 @@ enum GlobalMetaCommand {
   stop,
   cancel,
   repeat,
+  readAgain,
   help,
   goBack,
   returnHome,
@@ -52,7 +53,10 @@ class GlobalCommandRouter {
     }
 
     // Meta / playback commands
-    if (RegExp(r'\b(repeat|read again|say that again|pardon)\b').hasMatch(text)) {
+    if (RegExp(r'\b(read again|read it again)\b').hasMatch(text)) {
+      return const ParsedGlobalCommand(meta: GlobalMetaCommand.readAgain);
+    }
+    if (RegExp(r'\b(repeat|say that again|pardon)\b').hasMatch(text)) {
       return const ParsedGlobalCommand(meta: GlobalMetaCommand.repeat);
     }
     if (RegExp(r'\b(go back|previous screen|previous feature)\b').hasMatch(text)) {
@@ -82,26 +86,26 @@ class GlobalCommandRouter {
     if (RegExp(r'\b(what do you see|what(?:\x27s| is) in front of me)\b').hasMatch(text)) {
       return const ParsedGlobalCommand(meta: GlobalMetaCommand.describeLatestVision);
     }
-    if (RegExp(r'\b(stop scanning|stop listening|stop obstacle detection|stop object detection|stop navigation)\b')
+    if (RegExp(r'\b(stop reading|stop scanning|stop listening|stop obstacle detection|stop object detection|stop navigation)\b')
         .hasMatch(text)) {
       return const ParsedGlobalCommand(meta: GlobalMetaCommand.stop);
     }
     if (RegExp(r'^(stop|cancel|never mind)$').hasMatch(text)) {
       return const ParsedGlobalCommand(meta: GlobalMetaCommand.cancel);
     }
-    if (RegExp(r'\b(help|what can i say|commands)\b').hasMatch(text)) {
+    if (RegExp(r'\b(help|what can you do|what can i say|commands)\b').hasMatch(text)) {
       return const ParsedGlobalCommand(meta: GlobalMetaCommand.help);
     }
 
     // Global feature switching (works from any screen)
-    if (RegExp(r'\b(surroundings|what is happening around me|describe my surroundings|show my surroundings)\b')
+    if (RegExp(r'\b(surroundings|scene description|describe scene|what is happening around me|describe my surroundings|show my surroundings|what is around me)\b')
         .hasMatch(text)) {
       return const ParsedGlobalCommand(
         route: TrinetraRoute.surroundings,
         autoStartLiveVision: true,
       );
     }
-    if (RegExp(r'\b(object detection|detect objects?|identify objects?)\b').hasMatch(text)) {
+    if (RegExp(r'\b(object detection|detect objects?|identify objects?|what is in front)\b').hasMatch(text)) {
       return const ParsedGlobalCommand(
         route: TrinetraRoute.objectDetection,
         autoStartLiveVision: true,
@@ -113,7 +117,7 @@ class GlobalCommandRouter {
         autoStartLiveVision: true,
       );
     }
-    if (RegExp(r'\b(read (?:the )?text|read (?:the |that )?(?:board|signboard|document|notice|menu|book)|read what|ocr|signboard|read this)\b')
+    if (RegExp(r'\b(text recognition|read (?:the )?text|read (?:the |that )?(?:board|signboard|document|notice|menu|book)|read what|ocr|signboard|read this|scan text)\b')
         .hasMatch(text)) {
       return const ParsedGlobalCommand(
         route: TrinetraRoute.ocr,

@@ -1,8 +1,8 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 
-describe('Trinetra Landing & OTP-Free Voice Registration UI', () => {
+describe('VisionAssist Direct Voice Onboarding Launch', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     window.history.pushState({}, '', '/');
@@ -26,32 +26,15 @@ describe('Trinetra Landing & OTP-Free Voice Registration UI', () => {
     } as Response);
   });
 
-  it('renders the professional healthcare landing page at / with Start Your Journey CTA', async () => {
+  it('launches directly into VisionAssist voice onboarding without login or registration screens', () => {
     render(<App />);
 
-    expect(
-      screen.getByRole('heading', { name: /See Beyond Limitations\. Live Independently\./i }),
-    ).toBeInTheDocument();
-    expect(screen.getAllByRole('link', { name: /Start Your Journey/i }).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByRole('link', { name: /Explore Features/i })).toBeInTheDocument();
-  });
-
-  it('navigates to /auth and runs OTP-free voice registration choices', async () => {
-    window.history.pushState({}, '', '/auth');
-    render(<App />);
-
-    expect(screen.getByRole('heading', { name: 'TRINETRA' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /New User \(Register\)/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Existing User \(Log In\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'VisionAssist' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /New User/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Existing User/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/OTP Status/i)).not.toBeInTheDocument();
-
-    const input = screen.getByLabelText(/Accessible Text Fallback/i);
-    fireEvent.change(input, { target: { value: 'New user' } });
-    fireEvent.click(screen.getByRole('button', { name: /Send Command/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText(/New User Voice Registration/i)).toBeInTheDocument();
-      expect(screen.getByLabelText(/Accessible Entry: Full Name/i)).toBeInTheDocument();
-    });
+    expect(
+      screen.getByText(/Welcome to VisionAssist\. I am your personal vision assistant\. May I know your name\?/i),
+    ).toBeInTheDocument();
   });
 });

@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
-import 'screens/dashboard_screen.dart';
 import 'screens/emergency_screen.dart';
 import 'screens/healthcare_screen.dart';
 import 'screens/navigation_screen.dart';
 import 'screens/profile_screen.dart';
-import 'screens/registration_screen.dart';
 import 'screens/vision_screen.dart';
+import 'screens/voice_home_screen.dart';
 import 'services/api_service.dart';
 import 'theme/trinetra_theme.dart';
 import 'voice/global_command_router.dart';
@@ -42,13 +41,13 @@ class TrinetraMobileApp extends StatefulWidget {
 
 class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
   final _navKey = GlobalKey<NavigatorState>();
-  late bool _authenticated;
+  bool _awaitingName = true;
+  String? _userName;
 
   @override
   void initState() {
     super.initState();
-    _authenticated = widget.api.cachedProfile != null && widget.api.sessionToken != null;
-
+    _userName = widget.api.cachedProfile?['full_name']?.toString();
     widget.voice.onGlobalTranscript = _handleGlobalTranscript;
     widget.volumeService.listen((action) {
       switch (action) {
@@ -66,6 +65,36 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
           break;
       }
     });
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _startVoiceOnboarding();
+    });
+  }
+
+  Future<void> _startVoiceOnboarding() async {
+    await widget.voice.speak(
+      'Welcome to VisionAssist. I am your personal vision assistant. May I know your name?',
+      forceListenAfter: true,
+    );
+  }
+
+  static String _extractSpokenName(String raw) {
+    var cleaned = raw.trim();
+    cleaned = cleaned.replaceFirst(
+      RegExp(
+        r'^(hi|hello|hey|my name is|i am|this is|call me|it is|i\x27m)\s+',
+        caseSensitive: false,
+      ),
+      '',
+    );
+    cleaned = cleaned.replaceAll(RegExp(r'[^\p{L}\s.\-]', unicode: true), ' ');
+    cleaned = cleaned.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (cleaned.isEmpty) return '';
+    return cleaned
+        .split(' ')
+        .where((w) => w.isNotEmpty)
+        .map((w) => w[0].toUpperCase() + w.substring(1))
+        .join(' ');
   }
 
   @override
@@ -77,7 +106,7 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
 
   void _navigateToRoute(
     TrinetraRoute route, {
-    bool autoStartLive = false,
+    bool autoStartLive = true,
     String? healthcareAutoScanMode,
   }) {
     final nav = _navKey.currentState;
@@ -85,7 +114,10 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
 
     nav.popUntil((r) => r.isFirst);
     if (route == TrinetraRoute.dashboard) {
-      widget.voice.speak('Returned to Trinetra dashboard.');
+      widget.voice.speak(
+        'Returned to main screen. What would you like me to do?',
+        forceListenAfter: true,
+      );
       return;
     }
 
@@ -141,7 +173,13 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
           api: widget.api,
           voice: widget.voice,
           volumeService: widget.volumeService,
-          onSignOut: () => setState(() => _authenticated = false),
+          onSignOut: () {
+            setState(() {
+              _awaitingName = true;
+              _userName = null;
+            });
+            _startVoiceOnboarding();
+          },
         );
         break;
       case TrinetraRoute.dashboard:
@@ -193,7 +231,10 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
         if (pending.onCancel != null) {
           await pending.onCancel!();
         } else {
-          await widget.voice.speak('Cancelled. What would you like to do instead?');
+          await widget.voice.speak(
+            'Cancelled. What would you like me to do?',
+            forceListenAfter: true,
+          );
         }
         return;
       }
@@ -201,6 +242,38 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
 
     final parsed = GlobalCommandRouter.parse(transcript);
 
+    // During voice onboarding, capture the user's name unless they spoke a direct command.
+    if (_awaitingName && parsed.route == null && parsed.meta == GlobalMetaCommand.none) {
+      final extracted = _extractSpokenName(transcript);
+      if (extracted.isNotEmpty) {
+        await widget.api.saveVoiceUser(extracted);
+        if (mounted) {
+          setState(() {
+            _userName = extracted;
+            _awaitingName = false;
+          });
+        }
+        await widget.voice.speak(
+          'Hello $extracted! How can I help you today? Tell me what task you would like me to perform.',
+          forceListenAfter: true,
+        );
+        return;
+      }
+      await widget.voice.speak(
+        'Sorry, I did not catch your name. Please tell me your name.',
+        forceListenAfter: true,
+      );
+      return;
+    }
+
+    if (_awaitingName && (parsed.route != null || parsed.meta != GlobalMetaCommand.none)) {
+      _awaitingName = false;
+    }
+
+    if (parsed.meta == GlobalMetaCommand.readAgain) {
+      await widget.voice.readLastOcrAgain();
+      return;
+    }
     if (parsed.meta == GlobalMetaCommand.repeat) {
       await widget.voice.repeatLast();
       return;
@@ -212,15 +285,22 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
           perm = await Geolocator.requestPermission();
         }
         if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
-          await widget.voice.speak('Location permission is required to check your GPS coordinates.');
+          await widget.voice.speak(
+            'Location permission is required to check your GPS coordinates.',
+            forceListenAfter: true,
+          );
           return;
         }
         final pos = await Geolocator.getCurrentPosition();
         await widget.voice.speak(
           'Your current GPS location is latitude ${pos.latitude.toStringAsFixed(4)}, longitude ${pos.longitude.toStringAsFixed(4)}.',
+          forceListenAfter: true,
         );
       } catch (_) {
-        await widget.voice.speak('Unable to get your current location.');
+        await widget.voice.speak(
+          'Unable to get your current location.',
+          forceListenAfter: true,
+        );
       }
       return;
     }
@@ -234,6 +314,7 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
         final labels = lower.map((d) => (d as Map)['label'].toString()).join(', ');
         await widget.voice.speak(
           'I can see $labels near the lower part of the camera view. Please proceed carefully.',
+          forceListenAfter: true,
         );
       } else if (widget.voice.latestVisionSummary.isNotEmpty) {
         widget.voice.dispatchVisionCommand(VisionVoiceAction.takePhoto);
@@ -256,10 +337,17 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
     }
     if (parsed.meta == GlobalMetaCommand.goBack) {
       if (_navKey.currentState?.canPop() == true) {
+        widget.voice.dispatchVisionCommand(VisionVoiceAction.stop);
         _navKey.currentState!.pop();
-        await widget.voice.speak('Going back.');
+        await widget.voice.speak(
+          'Going back. What would you like me to do next?',
+          forceListenAfter: true,
+        );
       } else {
-        await widget.voice.speak('You are already on the main dashboard.');
+        await widget.voice.speak(
+          'You are on the main screen. Tell me what task you would like me to perform.',
+          forceListenAfter: true,
+        );
       }
       return;
     }
@@ -267,25 +355,23 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
       widget.voice.dispatchVisionCommand(VisionVoiceAction.stop);
       await widget.voice.stopAll();
       _navKey.currentState?.popUntil((r) => r.isFirst);
-      await widget.voice.speak('Scanning stopped. What would you like to do next?', forceListenAfter: true);
+      await widget.voice.speak(
+        'Stopped. What would you like me to do next?',
+        forceListenAfter: true,
+      );
       return;
     }
     if (parsed.meta == GlobalMetaCommand.help) {
       await widget.voice.speak(
-        'Say What is in front of me, Describe my surroundings, Read this text, Is anything blocking my way, Read my prescription, Where am I, or Emergency.',
+        'You can say: Start object detection, Read text, Describe my surroundings, Start navigation, Check for obstacles, Repeat, Stop, or Emergency.',
+        forceListenAfter: true,
       );
-      return;
-    }
-
-    if (!_authenticated) {
-      await widget.voice.speak('Please complete your registration or login first.');
       return;
     }
 
     // Use backend Gemini semantic intent resolution with local GlobalCommandRouter fallback
     String resolvedIntent = 'unknown';
     bool requiresCamera = parsed.autoStartLiveVision;
-    String? confirmationPrompt;
     String? clarificationQuestion;
 
     try {
@@ -296,7 +382,6 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
       );
       resolvedIntent = remote['intent']?.toString() ?? 'unknown';
       requiresCamera = remote['requires_camera'] == true;
-      confirmationPrompt = remote['confirmation_prompt']?.toString();
       clarificationQuestion = remote['clarification_question']?.toString();
     } catch (_) {
       if (parsed.route != null) {
@@ -312,12 +397,16 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
           latestDetections: widget.voice.latestDetections,
           latestOcrText: widget.voice.latestOcrText,
         );
-        await widget.voice.speak(reply['answer']?.toString() ?? 'No recent context available.');
+        await widget.voice.speak(
+          reply['answer']?.toString() ?? 'No recent context available.',
+          forceListenAfter: true,
+        );
       } catch (_) {
         await widget.voice.speak(
           widget.voice.latestVisionSummary.isNotEmpty
               ? widget.voice.latestVisionSummary
-              : 'No recent camera or OCR result is available yet.',
+              : 'No recent camera or text result is available yet.',
+          forceListenAfter: true,
         );
       }
       return;
@@ -331,7 +420,10 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
           PendingVoiceConfirmation(
             prompt: prompt,
             onConfirm: () async => _navigateToRoute(TrinetraRoute.emergency),
-            onCancel: () async => await widget.voice.speak('Emergency alert cancelled.'),
+            onCancel: () async => await widget.voice.speak(
+              'Emergency alert cancelled. What would you like me to do?',
+              forceListenAfter: true,
+            ),
           ),
         );
         await widget.voice.speak(prompt, forceListenAfter: true);
@@ -344,36 +436,17 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
               ? 'medicine'
               : null;
 
-      if (requiresCamera && confirmationPrompt != null && confirmationPrompt.isNotEmpty) {
-        widget.voice.setPendingConfirmation(
-          PendingVoiceConfirmation(
-            prompt: confirmationPrompt,
-            onConfirm: () async {
-              await widget.voice.speak('Starting live scanning.');
-              _navigateToRoute(
-                targetRoute,
-                autoStartLive: true,
-                healthcareAutoScanMode: healthcareScanMode,
-              );
-            },
-            onCancel: () async =>
-                await widget.voice.speak('Cancelled. What would you like to do instead?'),
-          ),
-        );
-        await widget.voice.speak(confirmationPrompt, forceListenAfter: true);
-        return;
-      }
-
       _navigateToRoute(
         targetRoute,
-        autoStartLive: requiresCamera || parsed.autoStartLiveVision,
+        autoStartLive: requiresCamera || parsed.autoStartLiveVision || true,
         healthcareAutoScanMode: healthcareScanMode,
       );
       return;
     }
 
     await widget.voice.speak(
-      clarificationQuestion ?? 'I heard $transcript. Please say what you would like to do, or say Help.',
+      clarificationQuestion ??
+          'I heard $transcript. Please say what you would like me to do, or say What can you do.',
       forceListenAfter: true,
     );
   }
@@ -381,24 +454,16 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Trinetra',
+      title: 'VisionAssist',
       debugShowCheckedModeBanner: false,
       theme: buildTrinetraTheme(),
       navigatorKey: _navKey,
-      home: _authenticated
-          ? DashboardScreen(
-              api: widget.api,
-              voice: widget.voice,
-              onNavigate: _navigateToRoute,
-            )
-          : RegistrationScreen(
-              api: widget.api,
-              voice: widget.voice,
-              onAuthenticated: () {
-                widget.voice.onGlobalTranscript = _handleGlobalTranscript;
-                setState(() => _authenticated = true);
-              },
-            ),
+      home: VoiceHomeScreen(
+        api: widget.api,
+        voice: widget.voice,
+        userName: _userName,
+        onNavigate: _navigateToRoute,
+      ),
     );
   }
 }

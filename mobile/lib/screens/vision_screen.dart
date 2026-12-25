@@ -2,12 +2,10 @@ import 'dart:async';
 import 'dart:io';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../services/api_service.dart';
 import '../theme/trinetra_theme.dart';
 import '../voice/voice_assistant.dart';
-import '../widgets/voice_overlay_bar.dart';
 
 enum MobileVisionMode {
   objectDetection,
@@ -171,7 +169,17 @@ class _VisionScreenState extends State<VisionScreen> with WidgetsBindingObserver
       });
 
       if (startLive) {
-        await widget.voice.speak('Opening camera. $_title started.');
+        final startAnnouncement = switch (widget.mode) {
+          MobileVisionMode.objectDetection =>
+            'Object detection activated. Starting camera. Please point your camera towards your surroundings.',
+          MobileVisionMode.obstacleDetection =>
+            'Obstacle detection activated. Starting camera. Please point your camera ahead.',
+          MobileVisionMode.surroundings =>
+            'Scene description activated. Starting camera. Please point your camera towards your surroundings.',
+          MobileVisionMode.ocr =>
+            'Text recognition activated. Starting camera. Please point your camera at the text.',
+        };
+        await widget.voice.speak(startAnnouncement);
         _startLiveLoop();
       }
     } catch (e) {
@@ -220,17 +228,6 @@ class _VisionScreenState extends State<VisionScreen> with WidgetsBindingObserver
     await _analyzeFile(File(xfile.path), isLive: false);
   }
 
-  Future<void> _pickAndUpload() async {
-    _stopLiveLoop();
-    final picked = await ImagePicker().pickImage(
-      source: ImageSource.gallery,
-      maxWidth: 1024,
-      imageQuality: 84,
-    );
-    if (picked == null) return;
-    await _analyzeFile(File(picked.path), isLive: false);
-  }
-
   Future<void> _analyzeFile(File file, {required bool isLive}) async {
     if (_inFlight) return;
     _inFlight = true;
@@ -277,7 +274,15 @@ class _VisionScreenState extends State<VisionScreen> with WidgetsBindingObserver
 
       if (!isLive || (signature.isNotEmpty && signature != _lastSignature)) {
         _lastSignature = signature;
-        await widget.voice.speak(spoken);
+        if (widget.mode == MobileVisionMode.ocr && signature.isNotEmpty) {
+          _stopLiveLoop();
+          await widget.voice.speak(
+            '$spoken Say Read again or Stop reading.',
+            forceListenAfter: true,
+          );
+        } else {
+          await widget.voice.speak(spoken);
+        }
       }
     } catch (e) {
       final msg = e.toString();
@@ -294,126 +299,143 @@ class _VisionScreenState extends State<VisionScreen> with WidgetsBindingObserver
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(_title)),
-      bottomNavigationBar: VoiceOverlayBar(voice: widget.voice),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: Container(
-              height: 260,
-              color: TrinetraColors.deepNavy,
-              child: _cameraReady && _cameraController != null
-                  ? CameraPreview(_cameraController!)
-                  : const Center(
-                      child: Text(
-                        'Camera preview inactive',
-                        style: TextStyle(color: TrinetraColors.white),
-                      ),
-                    ),
-            ),
-          ),
-          const SizedBox(height: 14),
-          if (widget.mode == MobileVisionMode.obstacleDetection)
-            Container(
-              padding: const EdgeInsets.all(12),
-              margin: const EdgeInsets.only(bottom: 12),
-              decoration: BoxDecoration(
-                color: TrinetraColors.softBlue,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: const Text(
-                'Safety Notice: Camera obstacle detection does not measure exact meters and does not replace a white cane.',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-              ),
-            ),
-          Row(
+      backgroundColor: TrinetraColors.highContrastBg,
+      appBar: AppBar(
+        title: Text(_title),
+        automaticallyImplyLeading: false,
+      ),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Expanded(
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _liveScanning ? TrinetraColors.tealDark : TrinetraColors.deepNavy,
+                flex: 3,
+                child: Semantics(
+                  label: '$_title camera view',
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(18),
+                    child: Container(
+                      color: TrinetraColors.highContrastSurface,
+                      child: _cameraReady && _cameraController != null
+                          ? CameraPreview(_cameraController!)
+                          : const Center(
+                              child: Text(
+                                'Starting camera...',
+                                style: TextStyle(
+                                  color: TrinetraColors.white,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                    ),
                   ),
-                  onPressed: () {
-                    if (_liveScanning) {
-                      _stopLiveLoop();
-                      widget.voice.speak('Scanning paused.');
-                    } else if (_cameraReady) {
-                      _startLiveLoop();
-                      widget.voice.speak('Resuming live scanning.');
-                    } else {
-                      _initCamera(startLive: true);
-                    }
-                  },
-                  icon: Icon(_liveScanning ? Icons.pause_rounded : Icons.play_arrow_rounded),
-                  label: Text(_liveScanning ? 'Pause Live' : 'Start Live'),
                 ),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(backgroundColor: TrinetraColors.tealDark),
-                  onPressed: _captureOnce,
-                  icon: const Icon(Icons.camera_rounded),
-                  label: const Text('Take Photo'),
+              const SizedBox(height: 14),
+              if (_errorMsg != null)
+                Semantics(
+                  liveRegion: true,
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      color: TrinetraColors.dangerBg,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: TrinetraColors.danger),
+                    ),
+                    child: Text(
+                      _errorMsg!,
+                      style: const TextStyle(
+                        color: TrinetraColors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+              Semantics(
+                liveRegion: true,
+                child: Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: TrinetraColors.highContrastSurface,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: TrinetraColors.border, width: 1.5),
+                  ),
+                  child: Text(
+                    _resultText,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                      color: TrinetraColors.white,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              ListenableBuilder(
+                listenable: widget.voice,
+                builder: (context, _) {
+                  final isListening = widget.voice.status == VoiceStatus.listening;
+                  return Semantics(
+                    button: true,
+                    label: isListening
+                        ? 'Stop listening and process voice command'
+                        : 'Speak a voice command',
+                    child: SizedBox(
+                      height: 64,
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: TrinetraColors.highContrastAccent,
+                          foregroundColor: const Color(0xFF000000),
+                        ),
+                        onPressed: () {
+                          if (isListening) {
+                            widget.voice.stopListeningAndProcess();
+                          } else {
+                            widget.voice.startListening();
+                          }
+                        },
+                        icon: Icon(isListening ? Icons.stop_rounded : Icons.mic_rounded, size: 28),
+                        label: Text(isListening ? 'LISTENING... TAP TO SEND' : 'SPEAK COMMAND'),
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+              Semantics(
+                button: true,
+                label: 'Stop $_title and go back',
+                child: SizedBox(
+                  height: 68,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: TrinetraColors.danger,
+                      foregroundColor: TrinetraColors.white,
+                    ),
+                    onPressed: () async {
+                      _stopLiveLoop();
+                      widget.api.cancelVisionUploads();
+                      if (context.mounted) {
+                        Navigator.of(context).popUntil((r) => r.isFirst);
+                      }
+                      await widget.voice.speak(
+                        '$_title stopped. What would you like me to do next?',
+                        forceListenAfter: true,
+                      );
+                    },
+                    icon: const Icon(Icons.stop_rounded, size: 30),
+                    label: Text('STOP ${_title.toUpperCase()}'),
+                  ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: TrinetraColors.danger,
-                foregroundColor: TrinetraColors.white,
-              ),
-              onPressed: () {
-                _stopLiveLoop();
-                widget.api.cancelVisionUploads();
-                widget.voice.speak('Scanning stopped.');
-                Navigator.of(context).popUntil((r) => r.isFirst);
-              },
-              icon: const Icon(Icons.stop_rounded),
-              label: const Text('Stop Scanning'),
-            ),
-          ),
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
-            onPressed: _pickAndUpload,
-            style: OutlinedButton.styleFrom(minimumSize: const Size(double.infinity, 50)),
-            icon: const Icon(Icons.upload_file_rounded),
-            label: const Text('Upload Image from Gallery'),
-          ),
-          const SizedBox(height: 14),
-          if (_errorMsg != null)
-            Container(
-              padding: const EdgeInsets.all(12),
-              margin: const EdgeInsets.only(bottom: 12),
-              decoration: BoxDecoration(
-                color: TrinetraColors.dangerBg,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                _errorMsg!,
-                style: const TextStyle(color: TrinetraColors.danger, fontWeight: FontWeight.w700),
-              ),
-            ),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Latest Analysis', style: TextStyle(fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 8),
-                  Text(_resultText, style: const TextStyle(fontSize: 16)),
-                ],
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
