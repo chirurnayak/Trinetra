@@ -1,4 +1,13 @@
-export type DestinationCategory = 'general' | 'hospital' | 'railway_station' | 'bus_station';
+export type DestinationCategory =
+  | 'general'
+  | 'hospital'
+  | 'pharmacy'
+  | 'railway_station'
+  | 'bus_station'
+  | 'atm'
+  | 'restaurant'
+  | 'petrol_station'
+  | 'shopping_mall';
 
 export interface NavigationDestination {
   id: string;
@@ -7,6 +16,11 @@ export interface NavigationDestination {
   latitude: number;
   longitude: number;
   category: DestinationCategory;
+  distance_meters?: number | null;
+  estimated_minutes?: number | null;
+  phone_number?: string | null;
+  opening_hours?: string | null;
+  rating?: number | null;
 }
 
 export interface DestinationSearchResponse {

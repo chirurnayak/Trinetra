@@ -2,8 +2,9 @@
 
 import html
 import logging
+import math
 import re
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 import httpx
 from fastapi import HTTPException, status
 
@@ -19,6 +20,65 @@ from app.models.navigation import (
 logger = logging.getLogger(__name__)
 
 
+def _haversine_meters(lat1: float, lng1: float, lat2: float, lng2: float) -> int:
+    r = 6371000.0
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlambda = math.radians(lng2 - lng1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+    return int(round(2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))))
+
+
+def _format_distance_spoken(meters: Optional[int]) -> str:
+    if meters is None:
+        return ""
+    if meters >= 1000:
+        km = round(meters / 1000.0, 1)
+        return f"approximately {km} kilometres away"
+    return f"approximately {meters} metres away"
+
+
+def _build_spoken_search_summary(
+    destinations: List[NavigationDestination],
+    category: DestinationCategory,
+) -> str:
+    ordinals = ["first", "second", "third"]
+    label = category.replace("_", " ") if category != "general" else "place"
+    plural = f"{label}s" if not label.endswith("s") else label
+    parts: List[str] = [f"I found {len(destinations)} {plural} near you."]
+    for idx, d in enumerate(destinations[:3]):
+        dist_phrase = _format_distance_spoken(d.distance_meters)
+        if dist_phrase:
+            parts.append(f"The {ordinals[idx]} is {d.name}, {dist_phrase}.")
+        else:
+            parts.append(f"The {ordinals[idx]} is {d.name}.")
+    parts.append(f"Which {label} would you like to navigate to?")
+    return " ".join(parts)
+
+
+async def _fetch_google_place_details(
+    client: httpx.AsyncClient,
+    place_id: str,
+    api_key: str,
+) -> Dict[str, Any]:
+    if not place_id:
+        return {}
+    try:
+        resp = await client.get(
+            "https://maps.googleapis.com/maps/api/place/details/json",
+            params={
+                "place_id": place_id,
+                "fields": "formatted_phone_number,opening_hours,rating",
+                "key": api_key,
+            },
+        )
+        if resp.status_code == 200:
+            return (resp.json() or {}).get("result") or {}
+    except httpx.RequestError:
+        pass
+    return {}
+
+
 def _strip_html(raw: str) -> str:
     unescaped = html.unescape(raw)
     return re.sub(r"<[^>]+>", " ", unescaped).strip()
@@ -26,12 +86,19 @@ def _strip_html(raw: str) -> str:
 
 def _category_query(query: str, category: DestinationCategory) -> str:
     q = query.strip()
-    if category == "hospital" and "hospital" not in q.lower():
-        return f"hospital {q}".strip()
-    if category == "railway_station" and "station" not in q.lower():
-        return f"railway station {q}".strip()
-    if category == "bus_station" and "bus" not in q.lower():
-        return f"bus station {q}".strip()
+    category_keywords = {
+        "hospital": "hospital",
+        "pharmacy": "pharmacy",
+        "railway_station": "railway station",
+        "bus_station": "bus station",
+        "atm": "atm",
+        "restaurant": "restaurant",
+        "petrol_station": "petrol station",
+        "shopping_mall": "shopping mall",
+    }
+    kw = category_keywords.get(category, "")
+    if kw and kw not in q.lower():
+        return f"{kw} {q}".strip()
     return q or category.replace("_", " ")
 
 
@@ -42,14 +109,19 @@ async def search_navigation_destinations(
     lng: Optional[float],
     settings: Settings,
 ) -> DestinationSearchResponse:
-    """Search destinations, hospitals, railway stations, or bus stations."""
+    """Search destinations, sort by distance when GPS is available, and return real details."""
     effective_query = _category_query(query, category)
 
     if settings.google_maps_configured:
         place_type_map = {
             "hospital": "hospital",
+            "pharmacy": "pharmacy",
             "railway_station": "train_station",
             "bus_station": "bus_station",
+            "atm": "atm",
+            "restaurant": "restaurant",
+            "petrol_station": "gas_station",
+            "shopping_mall": "shopping_mall",
             "general": "",
         }
         url = "https://maps.googleapis.com/maps/api/place/textsearch/json"
@@ -57,36 +129,57 @@ async def search_navigation_destinations(
         if lat is not None and lng is not None:
             params["location"] = f"{lat},{lng}"
             params["radius"] = "8000"
-        if place_type_map[category]:
+        if place_type_map.get(category):
             params["type"] = place_type_map[category]
 
         try:
             async with httpx.AsyncClient(timeout=12.0) as client:
                 resp = await client.get(url, params=params)
-            if resp.status_code == 200:
-                results = (resp.json() or {}).get("results") or []
-                destinations: List[NavigationDestination] = []
-                for item in results[:5]:
-                    loc = (item.get("geometry") or {}).get("location") or {}
-                    if "lat" not in loc or "lng" not in loc:
-                        continue
-                    destinations.append(
-                        NavigationDestination(
-                            id=str(item.get("place_id", "")),
-                            name=str(item.get("name", "Destination")),
-                            address=str(item.get("formatted_address") or item.get("vicinity") or ""),
-                            latitude=float(loc["lat"]),
-                            longitude=float(loc["lng"]),
-                            category=category,
+                if resp.status_code == 200:
+                    results = (resp.json() or {}).get("results") or []
+                    destinations: List[NavigationDestination] = []
+                    for item in results[:5]:
+                        loc = (item.get("geometry") or {}).get("location") or {}
+                        if "lat" not in loc or "lng" not in loc:
+                            continue
+                        d_lat = float(loc["lat"])
+                        d_lng = float(loc["lng"])
+                        dist_m = _haversine_meters(lat, lng, d_lat, d_lng) if (lat is not None and lng is not None) else None
+                        est_min = round(dist_m / 80.0, 1) if dist_m is not None else None
+                        place_id = str(item.get("place_id", ""))
+                        details = await _fetch_google_place_details(client, place_id, settings.google_maps_api_key)
+                        opening = details.get("opening_hours") or item.get("opening_hours") or {}
+                        opening_text = None
+                        if isinstance(opening, dict):
+                            if "open_now" in opening:
+                                opening_text = "Open now" if opening["open_now"] else "Currently closed"
+                            weekday_text = opening.get("weekday_text")
+                            if isinstance(weekday_text, list) and weekday_text:
+                                opening_text = "; ".join(str(x) for x in weekday_text[:2])
+                        rating_val = details.get("rating", item.get("rating"))
+                        destinations.append(
+                            NavigationDestination(
+                                id=place_id,
+                                name=str(item.get("name", "Destination")),
+                                address=str(item.get("formatted_address") or item.get("vicinity") or ""),
+                                latitude=d_lat,
+                                longitude=d_lng,
+                                category=category,
+                                distance_meters=dist_m,
+                                estimated_minutes=est_min,
+                                phone_number=details.get("formatted_phone_number"),
+                                opening_hours=opening_text,
+                                rating=float(rating_val) if rating_val is not None else None,
+                            )
                         )
-                    )
-                if destinations:
-                    names = ", ".join(f"{idx + 1}: {d.name}" for idx, d in enumerate(destinations[:3]))
-                    return DestinationSearchResponse(
-                        destinations=destinations,
-                        provider="google_maps",
-                        spoken_summary=f"Found {len(destinations)} destinations. {names}. Say the option number or select one.",
-                    )
+                    if destinations:
+                        if lat is not None and lng is not None:
+                            destinations.sort(key=lambda d: d.distance_meters if d.distance_meters is not None else 10**9)
+                        return DestinationSearchResponse(
+                            destinations=destinations,
+                            provider="google_maps",
+                            spoken_summary=_build_spoken_search_summary(destinations, category),
+                        )
         except httpx.RequestError as exc:
             logger.warning("Google Places navigation error (%s); falling back to OpenStreetMap.", exc)
 
@@ -119,31 +212,41 @@ async def search_navigation_destinations(
         )
 
     items = resp.json() or []
-    destinations = [
-        NavigationDestination(
-            id=str(item.get("place_id", idx)),
-            name=str(item.get("name") or str(item.get("display_name", "Destination")).split(",")[0]),
-            address=str(item.get("display_name") or ""),
-            latitude=float(item["lat"]),
-            longitude=float(item["lon"]),
-            category=category,
+    destinations = []
+    for idx, item in enumerate(items[:5]):
+        if "lat" not in item or "lon" not in item:
+            continue
+        d_lat = float(item["lat"])
+        d_lng = float(item["lon"])
+        dist_m = _haversine_meters(lat, lng, d_lat, d_lng) if (lat is not None and lng is not None) else None
+        est_min = round(dist_m / 80.0, 1) if dist_m is not None else None
+        destinations.append(
+            NavigationDestination(
+                id=str(item.get("place_id", idx)),
+                name=str(item.get("name") or str(item.get("display_name", "Destination")).split(",")[0]),
+                address=str(item.get("display_name") or ""),
+                latitude=d_lat,
+                longitude=d_lng,
+                category=category,
+                distance_meters=dist_m,
+                estimated_minutes=est_min,
+            )
         )
-        for idx, item in enumerate(items[:5])
-        if "lat" in item and "lon" in item
-    ]
 
     if not destinations:
         return DestinationSearchResponse(
             destinations=[],
             provider="openstreetmap",
-            spoken_summary=f"No destinations found for {effective_query}. Try including your city name.",
+            spoken_summary=f"No destinations found for {effective_query}. Try including your city or area name.",
         )
 
-    names = ", ".join(f"Option {idx + 1}: {d.name}" for idx, d in enumerate(destinations[:3]))
+    if lat is not None and lng is not None:
+        destinations.sort(key=lambda d: d.distance_meters if d.distance_meters is not None else 10**9)
+
     return DestinationSearchResponse(
         destinations=destinations,
         provider="openstreetmap",
-        spoken_summary=f"Found {len(destinations)} destinations. {names}. Say an option number or select one.",
+        spoken_summary=_build_spoken_search_summary(destinations, category),
     )
 
 

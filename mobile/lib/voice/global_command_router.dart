@@ -98,14 +98,15 @@ class GlobalCommandRouter {
     }
 
     // Global feature switching (works from any screen)
-    if (RegExp(r'\b(surroundings|scene description|describe scene|what is happening around me|describe my surroundings|show my surroundings|what is around me)\b')
+    if (RegExp(r'\b(surroundings|scene description|describe scene|what is happening around me|describe my surroundings|show my surroundings|what is around me|tell me what is around me)\b')
         .hasMatch(text)) {
       return const ParsedGlobalCommand(
         route: TrinetraRoute.surroundings,
         autoStartLiveVision: true,
       );
     }
-    if (RegExp(r'\b(object detection|detect objects?|identify objects?|what is in front)\b').hasMatch(text)) {
+    if (RegExp(r'\b(object detection|open object detection|start detecting objects|detect(?:ing)? objects?|identify (?:objects?|things)|help me identify things|what objects are in front|what is in front of me|tell me what you can see)\b')
+        .hasMatch(text)) {
       return const ParsedGlobalCommand(
         route: TrinetraRoute.objectDetection,
         autoStartLiveVision: true,
@@ -117,17 +118,18 @@ class GlobalCommandRouter {
         autoStartLiveVision: true,
       );
     }
-    if (RegExp(r'\b(text recognition|read (?:the )?text|read (?:the |that )?(?:board|signboard|document|notice|menu|book)|read what|ocr|signboard|read this|scan text)\b')
+    if (RegExp(r'\b(text recognition|read (?:the )?(?:text|board|signboard|document|notice|menu|book|this)|what is written here|identify (?:the )?text|can you read this|ocr|signboard|scan text)\b')
         .hasMatch(text)) {
       return const ParsedGlobalCommand(
         route: TrinetraRoute.ocr,
         autoStartLiveVision: true,
       );
     }
-    if (RegExp(r'\b(healthcare|medicine|prescription|reminder|hospital|clinic)\b').hasMatch(text)) {
+    if (RegExp(r'\b(healthcare|medicine|prescription|reminder|clinic)\b').hasMatch(text)) {
       return const ParsedGlobalCommand(route: TrinetraRoute.healthcare);
     }
-    if (RegExp(r'\b(navigate|navigation|directions|bus station|railway station)\b').hasMatch(text)) {
+    if (RegExp(r'\b(navigate|navigation|directions|i want to navigate|i need to visit|find (?:a |an |the )?(?:hospital|medical shop|pharmacy|bus stop|bus station|railway station|atm|restaurant|petrol station|shopping mall)|nearest (?:hospital|medical shop|pharmacy|bus stop|bus station|railway station|atm|restaurant|petrol station|shopping mall)|take me to|go to)\b')
+        .hasMatch(text)) {
       return const ParsedGlobalCommand(route: TrinetraRoute.navigation);
     }
     if (RegExp(r'\b(profile|my account|settings|volume button)\b').hasMatch(text)) {

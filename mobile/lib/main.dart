@@ -108,6 +108,10 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
     TrinetraRoute route, {
     bool autoStartLive = true,
     String? healthcareAutoScanMode,
+    String? navDestination,
+    String? navCategory,
+    String? navPreference,
+    String? navArea,
   }) {
     final nav = _navKey.currentState;
     if (nav == null) return;
@@ -163,7 +167,14 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
         );
         break;
       case TrinetraRoute.navigation:
-        page = NavigationScreen(api: widget.api, voice: widget.voice);
+        page = NavigationScreen(
+          api: widget.api,
+          voice: widget.voice,
+          initialDestination: navDestination,
+          initialCategory: navCategory,
+          initialPreference: navPreference,
+          initialArea: navArea,
+        );
         break;
       case TrinetraRoute.emergency:
         page = EmergencyScreen(api: widget.api, voice: widget.voice);
@@ -238,6 +249,11 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
         }
         return;
       }
+    }
+
+    if (widget.voice.onNavigationTranscript != null) {
+      final handled = await widget.voice.onNavigationTranscript!(transcript);
+      if (handled) return;
     }
 
     final parsed = GlobalCommandRouter.parse(transcript);
@@ -373,6 +389,7 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
     String resolvedIntent = 'unknown';
     bool requiresCamera = parsed.autoStartLiveVision;
     String? clarificationQuestion;
+    Map<String, dynamic> entities = const {};
 
     try {
       final remote = await widget.api.parseIntentWithBackend(
@@ -383,6 +400,9 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
       resolvedIntent = remote['intent']?.toString() ?? 'unknown';
       requiresCamera = remote['requires_camera'] == true;
       clarificationQuestion = remote['clarification_question']?.toString();
+      if (remote['entities'] is Map) {
+        entities = Map<String, dynamic>.from(remote['entities'] as Map);
+      }
     } catch (_) {
       if (parsed.route != null) {
         resolvedIntent = parsed.route!.name;
@@ -440,6 +460,10 @@ class _TrinetraMobileAppState extends State<TrinetraMobileApp> {
         targetRoute,
         autoStartLive: requiresCamera || parsed.autoStartLiveVision || true,
         healthcareAutoScanMode: healthcareScanMode,
+        navDestination: entities['destination']?.toString(),
+        navCategory: entities['category']?.toString(),
+        navPreference: entities['search_preference']?.toString(),
+        navArea: entities['area']?.toString(),
       );
       return;
     }

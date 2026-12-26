@@ -64,6 +64,7 @@ class VoiceAssistant extends ChangeNotifier with WidgetsBindingObserver {
   Completer<void>? _speechCompleter;
 
   void Function(String transcript)? onGlobalTranscript;
+  Future<bool> Function(String transcript)? onNavigationTranscript;
 
   VoiceStatus get status => _status;
   String get lastSpoken => _lastSpoken;

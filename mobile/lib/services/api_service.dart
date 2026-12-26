@@ -123,6 +123,8 @@ class ApiService {
     required String transcript,
     String? context,
     String? expectedType,
+    List<Map<String, String>>? history,
+    Map<String, String>? memory,
   }) async {
     final resp = await http
         .post(
@@ -132,6 +134,8 @@ class ApiService {
             'transcript': transcript,
             'context': context,
             'expected_type': expectedType,
+            if (history != null) 'history': history,
+            if (memory != null) 'memory': memory,
           }),
         )
         .timeout(const Duration(seconds: 5));

@@ -3,7 +3,17 @@
 from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 
-DestinationCategory = Literal["general", "hospital", "railway_station", "bus_station"]
+DestinationCategory = Literal[
+    "general",
+    "hospital",
+    "pharmacy",
+    "railway_station",
+    "bus_station",
+    "atm",
+    "restaurant",
+    "petrol_station",
+    "shopping_mall",
+]
 
 
 class NavigationDestination(BaseModel):
@@ -15,6 +25,11 @@ class NavigationDestination(BaseModel):
     latitude: float
     longitude: float
     category: DestinationCategory = "general"
+    distance_meters: Optional[int] = None
+    estimated_minutes: Optional[float] = None
+    phone_number: Optional[str] = None
+    opening_hours: Optional[str] = None
+    rating: Optional[float] = None
 
 
 class DestinationSearchResponse(BaseModel):

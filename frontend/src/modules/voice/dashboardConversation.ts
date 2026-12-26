@@ -13,6 +13,7 @@ import {
 import type { EmergencyContact, UserPreferences, UserProfile } from '../../types/auth';
 import type { EmergencySosRecord } from '../../types/emergency';
 import type { MedicineReminder, ReminderFrequency } from '../../types/healthcare';
+import type { DestinationCategory, NavigationDestination } from '../../types/navigation';
 import type { DetectedObject } from '../../types/vision';
 import type { TrinetraIntent } from '../../types/voice';
 import { getCurrentGeoCoordinates } from '../emergency/geolocation';
@@ -203,6 +204,9 @@ export class DashboardConversationController {
   private emergencyTimerId: ReturnType<typeof setInterval> | null = null;
   private emergencySource: 'voice' | 'button' = 'voice';
   private activeEmergencyAlert: EmergencySosRecord | null = null;
+  private lastNavigationResults: NavigationDestination[] = [];
+  private selectedNavigationDest: NavigationDestination | null = null;
+  private lastNavigationCategory: DestinationCategory = 'general';
 
   constructor(engine: VoiceEngine, options: DashboardControllerOptions) {
     this.engine = engine;
@@ -1041,41 +1045,142 @@ export class DashboardConversationController {
     }
 
     const destination = entities.destination?.trim();
-    if (!destination) {
-      this.statusNote = 'Navigation active. Say "Navigate to the nearest hospital" or choose a shortcut.';
+    const category = (entities.category as DestinationCategory | undefined) ?? 'general';
+    const searchPref = entities.search_preference?.trim();
+    const area = entities.area?.trim();
+    const navAction = entities.navigation_action?.trim();
+    const selectionIdx = entities.selection_index ? Number(entities.selection_index) - 1 : -1;
+
+    if (category !== 'general') {
+      this.lastNavigationCategory = category;
+    }
+
+    if (navAction === 'compare_nearest' && this.lastNavigationResults.length > 0) {
+      const nearest = this.lastNavigationResults[0];
+      this.selectedNavigationDest = nearest;
+      const distText =
+        typeof nearest.distance_meters === 'number'
+          ? nearest.distance_meters >= 1000
+            ? `${(nearest.distance_meters / 1000).toFixed(1)} kilometres`
+            : `${nearest.distance_meters} metres`
+          : 'nearby';
       await this.speakPromptAndListen(
-        'Navigation opened. Say a destination such as Navigate to the nearest hospital, railway station, or bus station.',
+        `The nearest option is ${nearest.name}, approximately ${distText} away. Say Yes to start navigation.`,
       );
       return;
     }
 
-    this.memory.destination = destination;
-    this.statusNote = `Searching destinations matching "${destination}"...`;
+    if (navAction === 'distance' && this.selectedNavigationDest) {
+      const d = this.selectedNavigationDest;
+      const distText =
+        typeof d.distance_meters === 'number'
+          ? d.distance_meters >= 1000
+            ? `${(d.distance_meters / 1000).toFixed(1)} kilometres`
+            : `${d.distance_meters} metres`
+          : 'nearby';
+      await this.speakPromptAndListen(`${d.name} is ${distText} away.`);
+      return;
+    }
+
+    if (
+      (navAction === 'details' || selectionIdx >= 0) &&
+      this.lastNavigationResults.length > 0
+    ) {
+      const idx = selectionIdx >= 0 ? selectionIdx : 0;
+      const target = this.lastNavigationResults[idx];
+      if (target) {
+        this.selectedNavigationDest = target;
+        this.memory.last_facility = target.name;
+        const parts = [target.name];
+        if (typeof target.distance_meters === 'number') {
+          parts.push(
+            target.distance_meters >= 1000
+              ? `${(target.distance_meters / 1000).toFixed(1)} kilometres away`
+              : `${target.distance_meters} metres away`,
+          );
+        }
+        if (target.address) parts.push(`Address: ${target.address}`);
+        if (target.phone_number) parts.push(`Phone: ${target.phone_number}`);
+        if (target.opening_hours) parts.push(`Hours: ${target.opening_hours}`);
+        if (typeof target.rating === 'number') parts.push(`Rating: ${target.rating} out of 5`);
+        const prompt =
+          navAction === 'details'
+            ? `${parts.join('. ')}. Would you like me to start navigation there?`
+            : `You selected ${target.name}. Would you like me to start navigation?`;
+        const gps = await getCurrentGeoCoordinates().catch(() => null);
+        this.engine.setPendingConfirmation({
+          prompt,
+          actionLabel: `Navigate to ${target.name}`,
+          isSecurityConfirmation: false,
+          onConfirm: async () => {
+            if (!gps) {
+              return `Selected ${target.name}. Enable device GPS location to compute turn-by-turn steps.`;
+            }
+            const route = await planNavigationRoute({
+              origin_lat: gps.latitude,
+              origin_lng: gps.longitude,
+              dest_lat: target.latitude,
+              dest_lng: target.longitude,
+              destination_name: target.name,
+            });
+            return `${route.spoken_overview}. ${route.safety_notice}`;
+          },
+          onCancel: async () => 'Navigation cancelled. Which destination would you like instead?',
+        });
+        await this.speakPromptAndListen(prompt);
+        return;
+      }
+    }
+
+    if (!destination && !area && category !== 'general' && !searchPref) {
+      const catLabel = category.replace(/_/g, ' ');
+      await this.speakPromptAndListen(
+        `Would you like the nearest ${catLabel} or a particular ${catLabel}?`,
+      );
+      return;
+    }
+
+    const effectiveQuery = area
+      ? `${(this.lastNavigationCategory !== 'general' ? this.lastNavigationCategory.replace(/_/g, ' ') : destination || 'place')} near ${area}`
+      : destination || (category !== 'general' ? category.replace(/_/g, ' ') : '');
+
+    if (!effectiveQuery) {
+      this.statusNote = 'Navigation active. Say where you would like to go.';
+      await this.speakPromptAndListen('Sure! Where would you like to go?');
+      return;
+    }
+
+    this.memory.destination = effectiveQuery;
+    this.statusNote = `Searching destinations matching "${effectiveQuery}"...`;
     this.emit();
 
     try {
       const gps = await getCurrentGeoCoordinates().catch(() => null);
       const searchRes = await searchNavigationDestinations({
-        query: destination,
+        query: effectiveQuery,
+        category: this.lastNavigationCategory,
         lat: gps?.latitude,
         lng: gps?.longitude,
       });
 
       if (searchRes.destinations.length === 0) {
-        this.statusNote = `No destinations found for "${destination}".`;
+        this.statusNote = `No destinations found for "${effectiveQuery}".`;
         await this.speakPromptAndListen(
-          `I could not find destinations matching ${destination}. Try saying nearest hospital, railway station, or a specific place name.`,
+          `I could not find destinations matching ${effectiveQuery}. Try saying nearest hospital, railway station, or a specific place name.`,
         );
         return;
       }
 
+      this.lastNavigationResults = searchRes.destinations;
       const first = searchRes.destinations[0];
+      this.selectedNavigationDest = first;
+      this.memory.last_facility = first.name;
       const topSummary = searchRes.destinations
         .slice(0, 3)
         .map((place, index) => `${index + 1}. ${place.name}${place.address ? ` (${place.address})` : ''}`)
         .join(', ');
 
-      this.statusNote = `Found ${searchRes.destinations.length} destination(s) for "${destination}". Top match: ${first.name}.`;
+      this.statusNote = `Found ${searchRes.destinations.length} destination(s) for "${effectiveQuery}". Top match: ${first.name}.`;
       const confirmPrompt = `I found ${searchRes.destinations.length} option${searchRes.destinations.length > 1 ? 's' : ''}: ${topSummary}. Say Yes to start voice-guided directions to ${first.name}, or No to choose another option from the screen.`;
 
       this.engine.setPendingConfirmation({
